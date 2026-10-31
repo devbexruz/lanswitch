@@ -2,10 +2,14 @@ using Lanswitch.Domain.Entities;
 using Lanswitch.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using System;
 using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
+using Telegram.Bot;
+using Telegram.Bot.Types.Enums;
+using Telegram.Bot.Types.ReplyMarkups;
 
 namespace Lanswitch.Api.Controllers;
 
@@ -14,10 +18,14 @@ namespace Lanswitch.Api.Controllers;
 public class CommentController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly ITelegramBotClient _botClient;
+    private readonly IConfiguration _configuration;
 
-    public CommentController(AppDbContext context)
+    public CommentController(AppDbContext context, ITelegramBotClient botClient, IConfiguration configuration)
     {
         _context = context;
+        _botClient = botClient;
+        _configuration = configuration;
     }
 
     [HttpGet("media/{mediaId}")]
@@ -105,12 +113,43 @@ public class CommentController : ControllerBase
 
         if (userId <= 0) userId = 1; // Default fallback for guests
 
+        // 1. Resolve target comment and actual parent thread comment
+        Comment? targetComment = null;
+        long? actualParentCommentId = null;
+
+        if (request.ReplyToCommentId.HasValue && request.ReplyToCommentId.Value > 0)
+        {
+            targetComment = await _context.Comments
+                .Include(c => c.User)
+                .Include(c => c.Media)
+                .FirstOrDefaultAsync(c => c.Id == request.ReplyToCommentId.Value);
+        }
+
+        if (targetComment == null && request.ParentCommentId.HasValue && request.ParentCommentId.Value > 0)
+        {
+            targetComment = await _context.Comments
+                .Include(c => c.User)
+                .Include(c => c.Media)
+                .FirstOrDefaultAsync(c => c.Id == request.ParentCommentId.Value);
+        }
+
+        if (targetComment != null)
+        {
+            // If targetComment is already a reply, its ParentCommentId is the root thread.
+            // If targetComment is root, targetComment.Id is the root thread.
+            actualParentCommentId = targetComment.ParentCommentId ?? targetComment.Id;
+        }
+        else
+        {
+            actualParentCommentId = request.ParentCommentId;
+        }
+
         var comment = new Comment
         {
             MediaId = request.MediaId,
             UserId = userId,
             Text = request.Text.Trim(),
-            ParentCommentId = request.ParentCommentId,
+            ParentCommentId = actualParentCommentId,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -120,6 +159,48 @@ public class CommentController : ControllerBase
         var createdComment = await _context.Comments
             .Include(c => c.User)
             .FirstOrDefaultAsync(c => c.Id == comment.Id);
+
+        // 2. Telegram Bot orqali bildirishnoma yuborish
+        if (targetComment != null && targetComment.UserId != userId)
+        {
+            var senderUser = await _context.Users.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId);
+            string senderName = senderUser?.FullName ?? "Foydalanuvchi";
+            string mediaTitle = targetComment.Media?.Title ?? "";
+            if (string.IsNullOrWhiteSpace(mediaTitle))
+            {
+                var m = await _context.Medias.AsNoTracking().FirstOrDefaultAsync(x => x.Id == request.MediaId);
+                mediaTitle = m?.Title ?? "Video";
+            }
+
+            try
+            {
+                await SendCommentReplyNotificationAsync(targetComment, comment.Text, senderName, mediaTitle, request.MediaId, isThreadUpdate: false);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[CommentController] Telegram notification error: {ex.Message}");
+            }
+
+            // Agar javobga javob yozilgan bo'lsa va root sharh muallifi boshqa inson bo'lsa, uni ham xabardor qilish
+            if (actualParentCommentId.HasValue && actualParentCommentId.Value != targetComment.Id)
+            {
+                var rootComment = await _context.Comments
+                    .Include(c => c.User)
+                    .FirstOrDefaultAsync(c => c.Id == actualParentCommentId.Value);
+
+                if (rootComment?.User != null && rootComment.UserId != userId && rootComment.UserId != targetComment.UserId)
+                {
+                    try
+                    {
+                        await SendCommentReplyNotificationAsync(rootComment, comment.Text, senderName, mediaTitle, request.MediaId, isThreadUpdate: true);
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"[CommentController] Root thread Telegram notification error: {ex.Message}");
+                    }
+                }
+            }
+        }
 
         return Ok(new {
             createdComment?.Id,
@@ -139,6 +220,55 @@ public class CommentController : ControllerBase
             },
             Replies = new object[] { }
         });
+    }
+
+    private async Task SendCommentReplyNotificationAsync(
+        Comment targetComment, 
+        string replyText, 
+        string senderName, 
+        string mediaTitle, 
+        long mediaId, 
+        bool isThreadUpdate = false)
+    {
+        var targetUser = targetComment.User;
+        if (targetUser == null || string.IsNullOrWhiteSpace(targetUser.TelegramId))
+            return;
+
+        if (!long.TryParse(targetUser.TelegramId, out var targetChatId))
+            return;
+
+        string frontendHost = _configuration.GetValue<string>("Frontend:Host", "lanswitch.developerlogic.uz");
+        var playerUrl = $"https://{frontendHost}/player/{mediaId}?telegram_id={targetUser.TelegramId}";
+
+        string safeSender = System.Net.WebUtility.HtmlEncode(senderName);
+        string safeMedia = System.Net.WebUtility.HtmlEncode(mediaTitle);
+        string safeText = System.Net.WebUtility.HtmlEncode(replyText.Trim());
+        if (safeText.Length > 250) safeText = safeText[..250] + "...";
+
+        string targetType = isThreadUpdate 
+            ? "muhokamadagi sharhingizga" 
+            : (targetComment.ParentCommentId.HasValue ? "javobingizga" : "fikringizga");
+
+        var messageText = $"💬 <b>Sizning {targetType} yangi javob yozildi!</b>\n\n" +
+                          $"🎬 <b>Kino/Dars:</b> {safeMedia}\n" +
+                          $"👤 <b>Muallif:</b> {safeSender}\n\n" +
+                          $"📝 <b>Javob matni:</b>\n<i>\"{safeText}\"</i>\n\n" +
+                          $"<i>Javobni to'liq ko'rish uchun quyidagi tugmani bosing:</i>";
+
+        var notifyKb = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithWebApp("🎬 Javobni ko'rish", new Telegram.Bot.Types.WebAppInfo { Url = playerUrl })
+            }
+        });
+
+        await _botClient.SendMessage(
+            chatId: targetChatId,
+            text: messageText,
+            parseMode: ParseMode.Html,
+            replyMarkup: notifyKb
+        );
     }
 
     [HttpPost("{id}/like")]
@@ -224,6 +354,7 @@ public class AddCommentRequest
     public long MediaId { get; set; }
     public string Text { get; set; } = null!;
     public long? ParentCommentId { get; set; }
+    public long? ReplyToCommentId { get; set; }
 }
 
 public class ReactionRequest

@@ -53,11 +53,12 @@ function formatRelativeTime(dateStr: string): string {
     if (diffDays === 1) return 'Kecha';
     if (diffDays < 7) return `${diffDays} kun oldin`;
     if (diffDays < 30) return `${Math.floor(diffDays / 7)} hafta oldin`;
-    return date.toLocaleDateString('uz-UZ', {
-      month: 'short',
-      day: 'numeric',
-      year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
-    });
+
+    const months = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avgust', 'sentabr', 'oktabr', 'noyabr', 'dekabr'];
+    const d = date.getDate();
+    const m = months[date.getMonth()];
+    const y = date.getFullYear() !== now.getFullYear() ? ` ${date.getFullYear()}-yil` : '';
+    return `${d}-${m}${y}`;
   } catch {
     return dateStr;
   }
@@ -72,12 +73,18 @@ function getInitials(name?: string): string {
   return parts[0].slice(0, 2).toUpperCase();
 }
 
+interface ReplyTarget {
+  rootCommentId: number;
+  replyToId?: number;
+  targetUserName: string;
+}
+
 const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
   const [comments, setComments] = useState<Comment[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [newCommentText, setNewCommentText] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [replyingToId, setReplyingToId] = useState<number | null>(null);
+  const [replyTarget, setReplyTarget] = useState<ReplyTarget | null>(null);
   const [replyText, setReplyText] = useState('');
   const [isSubmittingReply, setIsSubmittingReply] = useState(false);
   const [expandedReplies, setExpandedReplies] = useState<Record<number, boolean>>({});
@@ -137,8 +144,41 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
     });
   };
 
-  const handlePostReply = async (parentCommentId: number) => {
-    if (!replyText.trim() || isSubmittingReply) return;
+  const handleOpenReplyForRoot = (c: Comment) => {
+    requireAuth(() => {
+      if (replyTarget?.rootCommentId === c.id && !replyTarget.replyToId) {
+        setReplyTarget(null);
+        setReplyText('');
+      } else {
+        setReplyTarget({
+          rootCommentId: c.id,
+          replyToId: undefined,
+          targetUserName: c.user?.fullName || "Foydalanuvchi"
+        });
+        setReplyText('');
+      }
+    });
+  };
+
+  const handleOpenReplyForReply = (rootCommentId: number, r: Reply) => {
+    requireAuth(() => {
+      if (replyTarget?.replyToId === r.id) {
+        setReplyTarget(null);
+        setReplyText('');
+      } else {
+        const name = r.user?.fullName || "foydalanuvchi";
+        setReplyTarget({
+          rootCommentId,
+          replyToId: r.id,
+          targetUserName: name
+        });
+        setReplyText(`@${name} `);
+      }
+    });
+  };
+
+  const handlePostReply = async () => {
+    if (!replyTarget || !replyText.trim() || isSubmittingReply) return;
 
     requireAuth(async () => {
       setIsSubmittingReply(true);
@@ -150,19 +190,22 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
             userId: user?.id || 1,
             mediaId,
             text: replyText.trim(),
-            parentCommentId
+            parentCommentId: replyTarget.rootCommentId,
+            replyToCommentId: replyTarget.replyToId || replyTarget.rootCommentId
           })
         });
 
         if (res.ok) {
           const newReply = await res.json();
+          const rootId = replyTarget.rootCommentId;
           setReplyText('');
-          setReplyingToId(null);
+          setReplyTarget(null);
+
           // Auto-expand replies for this comment
-          setExpandedReplies(prev => ({ ...prev, [parentCommentId]: true }));
+          setExpandedReplies(prev => ({ ...prev, [rootId]: true }));
           setComments(prev =>
             prev.map(c => {
-              if (c.id === parentCommentId) {
+              if (c.id === rootId) {
                 return {
                   ...c,
                   replies: [...(c.replies || []), newReply]
@@ -316,6 +359,95 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
     return (
       <div className={`comment-avatar-fallback ${sizeClass}`}>
         {getInitials(u?.fullName)}
+      </div>
+    );
+  };
+
+  const renderCommentText = (text: string) => {
+    if (!text) return null;
+    const match = text.match(/^(@[^\s,:]+(?:\s+[^\s,:]+)?)(.*)$/s);
+    if (match) {
+      return (
+        <>
+          <span className="comment-mention-tag">{match[1]}</span>
+          {match[2]}
+        </>
+      );
+    }
+    return text;
+  };
+
+  const renderReplyComposer = (rootCommentId: number, replyToId?: number) => {
+    const isTarget = replyTarget?.rootCommentId === rootCommentId && replyTarget?.replyToId === replyToId;
+    if (!isTarget) return null;
+
+    return (
+      <div className="reply-composer-box animate-fade-in">
+        <div className="reply-composer-target-tag">
+          <span className="reply-target-label">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="reply-target-icon">
+              <polyline points="9 17 4 12 9 7"></polyline>
+              <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
+            </svg>
+            <span><strong>@{replyTarget.targetUserName}</strong>ga javob yozilmoqda</span>
+          </span>
+          <button
+            type="button"
+            className="reply-target-close-btn"
+            onClick={() => {
+              setReplyTarget(null);
+              setReplyText('');
+            }}
+            title="Bekor qilish"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="reply-composer-inner">
+          {renderAvatar(user as any || { fullName: 'Foydalanuvchi' }, 'small')}
+          <div className="reply-input-wrapper">
+            <textarea
+              className="reply-textarea"
+              placeholder={`@${replyTarget.targetUserName}ga javobingizni yozing...`}
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+              autoFocus
+              rows={2}
+            />
+            <div className="reply-actions-row">
+              <button
+                type="button"
+                className="btn-reply-cancel"
+                onClick={() => {
+                  setReplyTarget(null);
+                  setReplyText('');
+                }}
+                disabled={isSubmittingReply}
+              >
+                Bekor qilish
+              </button>
+              <button
+                type="button"
+                className="btn-reply-submit"
+                disabled={!replyText.trim() || isSubmittingReply}
+                onClick={handlePostReply}
+              >
+                {isSubmittingReply ? (
+                  <span className="composer-spinner"></span>
+                ) : (
+                  <>
+                    <span>Javob yozish</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" className="send-svg-icon">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
     );
   };
@@ -479,12 +611,8 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
                       {/* Reply button */}
                       <button
                         type="button"
-                        className="comment-action-btn reply-btn"
-                        onClick={() => {
-                          requireAuth(() => {
-                            setReplyingToId(replyingToId === c.id ? null : c.id);
-                          });
-                        }}
+                        className={`comment-action-btn reply-btn ${replyTarget?.rootCommentId === c.id && !replyTarget.replyToId ? 'is-active-reply' : ''}`}
+                        onClick={() => handleOpenReplyForRoot(c)}
                       >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="reply-svg-icon">
                           <polyline points="9 17 4 12 9 7"></polyline>
@@ -494,45 +622,8 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
                       </button>
                     </div>
 
-                    {/* Inline Reply Input */}
-                    {replyingToId === c.id && (
-                      <div className="reply-composer-box animate-fade-in">
-                        <div className="reply-composer-inner">
-                          {renderAvatar(user as any || { fullName: 'Foydalanuvchi' }, 'small')}
-                          <div className="reply-input-wrapper">
-                            <textarea
-                              className="reply-textarea"
-                              placeholder={`@${c.user?.fullName || "foydalanuvchi"}ga javob yozing...`}
-                              value={replyText}
-                              onChange={(e) => setReplyText(e.target.value)}
-                              autoFocus
-                              rows={2}
-                            />
-                            <div className="reply-actions-row">
-                              <button
-                                type="button"
-                                className="btn-reply-cancel"
-                                onClick={() => {
-                                  setReplyingToId(null);
-                                  setReplyText('');
-                                }}
-                                disabled={isSubmittingReply}
-                              >
-                                Bekor qilish
-                              </button>
-                              <button
-                                type="button"
-                                className="btn-reply-submit"
-                                disabled={!replyText.trim() || isSubmittingReply}
-                                onClick={() => handlePostReply(c.id)}
-                              >
-                                {isSubmittingReply ? "Yuborilmoqda..." : "Javob yozish"}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )}
+                    {/* Inline Reply Input for Root Comment */}
+                    {renderReplyComposer(c.id, undefined)}
 
                     {/* Replies Collapsible Toggle & Thread */}
                     {hasReplies && (
@@ -551,7 +642,11 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
                           >
                             <polyline points="6 9 12 15 18 9"></polyline>
                           </svg>
-                          <span>{c.replies.length} ta javob</span>
+                          <span>
+                            {isRepliesOpen
+                              ? `${c.replies.length} ta javobni yashirish`
+                              : `${c.replies.length} ta javobni ko'rish`}
+                          </span>
                         </button>
 
                         {isRepliesOpen && (
@@ -576,7 +671,7 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
                                   </div>
 
                                   <div className="comment-text-content reply-text">
-                                    {r.text}
+                                    {renderCommentText(r.text)}
                                   </div>
 
                                   <div className="comment-interactive-bar reply-bar">
@@ -603,7 +698,23 @@ const CommentsSection: React.FC<CommentsSectionProps> = ({ mediaId }) => {
                                       </svg>
                                       <span className="reaction-count">{r.dislikesCount > 0 ? r.dislikesCount : ''}</span>
                                     </button>
+
+                                    {/* Reply button on reply */}
+                                    <button
+                                      type="button"
+                                      className={`comment-action-btn reply-btn ${replyTarget?.replyToId === r.id ? 'is-active-reply' : ''}`}
+                                      onClick={() => handleOpenReplyForReply(c.id, r)}
+                                    >
+                                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="reply-svg-icon">
+                                        <polyline points="9 17 4 12 9 7"></polyline>
+                                        <path d="M20 18v-2a4 4 0 0 0-4-4H4"></path>
+                                      </svg>
+                                      <span>Javob berish</span>
+                                    </button>
                                   </div>
+
+                                  {/* Inline Reply Input under this specific reply */}
+                                  {renderReplyComposer(c.id, r.id)}
                                 </div>
                               </div>
                             ))}
