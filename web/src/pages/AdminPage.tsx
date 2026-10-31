@@ -7,11 +7,12 @@ import ReactMarkdown from 'react-markdown';
 import { 
   Send, Megaphone, Archive, Trash2, Bold, Italic, Underline, Strikethrough, 
   Code, Quote, Link2, Eye, RefreshCw, AlertTriangle, Sparkles, Plus, 
-  ExternalLink, Copy 
+  ExternalLink, Copy, Search, Film, Users, CreditCard, FolderTree, BookOpen
 } from 'lucide-react';
 
 const AdminPage: React.FC = () => {
-  const { user } = useAuth();
+  const { user, logout, checkAuth } = useAuth();
+  const [isCheckingAuth, setIsCheckingAuth] = useState(true);
   const [mediaList, setMediaList] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -22,6 +23,11 @@ const AdminPage: React.FC = () => {
   const [categories, setCategories] = useState<any[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [savingCategory, setSavingCategory] = useState(false);
+
+  // Search & Filter state for Media & Users
+  const [mediaSearchQuery, setMediaSearchQuery] = useState('');
+  const [mediaTypeFilter, setMediaTypeFilter] = useState<'all' | 'film' | 'serial'>('all');
+  const [userSearchQuery, setUserSearchQuery] = useState('');
 
   // Telegram Broadcast state
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -133,18 +139,39 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
   const [sendingNotif, setSendingNotif] = useState(false);
 
   useEffect(() => {
-    fetchMedia();
-    fetchUsers();
-    fetchCategories();
-    fetchGrammar();
-    fetchSubscriptions();
-    fetchPlans();
-    fetchPaymentRequests();
-    fetchCardSettings();
-    fetchLogsAndStats();
-    fetchBroadcastStats();
-    fetchArchives();
+    let isMounted = true;
+    const init = async () => {
+      if ((window as any).Telegram?.WebApp) {
+        try {
+          (window as any).Telegram.WebApp.ready();
+          (window as any).Telegram.WebApp.expand();
+        } catch {}
+      }
+
+      await checkAuth();
+      if (isMounted) {
+        setIsCheckingAuth(false);
+      }
+    };
+    init();
+    return () => { isMounted = false; };
   }, []);
+
+  useEffect(() => {
+    if (user?.isAdmin) {
+      fetchMedia();
+      fetchUsers();
+      fetchCategories();
+      fetchGrammar();
+      fetchSubscriptions();
+      fetchPlans();
+      fetchPaymentRequests();
+      fetchCardSettings();
+      fetchLogsAndStats();
+      fetchBroadcastStats();
+      fetchArchives();
+    }
+  }, [user?.isAdmin]);
 
   const fetchBroadcastStats = async () => {
     setLoadingBroadcastStats(true);
@@ -836,12 +863,81 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
     }
   };
 
-  if (!user?.isAdmin) {
+  // Filtered Media List
+  const filteredMediaList = mediaList.filter((m) => {
+    const query = mediaSearchQuery.trim().toLowerCase();
+    const matchesSearch = !query || 
+      (m.title && m.title.toLowerCase().includes(query)) ||
+      (m.description && m.description.toLowerCase().includes(query));
+    const matchesType = mediaTypeFilter === 'all' ? true : mediaTypeFilter === 'film' ? m.isFilm : !m.isFilm;
+    return matchesSearch && matchesType;
+  });
+
+  // Filtered Users List
+  const filteredUsersList = usersList.filter((u) => {
+    if (!userSearchQuery.trim()) return true;
+    const q = userSearchQuery.trim().toLowerCase();
+    const nameMatch = (u.fullName || '').toLowerCase().includes(q);
+    const tgMatch = (u.telegramId?.toString() || '').includes(q);
+    const usernameMatch = (u.username || '').toLowerCase().includes(q);
+    return nameMatch || tgMatch || usernameMatch;
+  });
+
+  if (isCheckingAuth) {
     return (
-      <div className="admin-page animate-fade-in flex-center" style={{ height: '100vh', flexDirection: 'column' }}>
-        <div className="glass-panel" style={{ padding: '40px', textAlign: 'center', borderRadius: '16px' }}>
-          <h2>Kirish taqiqlanadi!</h2>
-          <p>Ushbu sahifa faqat adminlar uchun.</p>
+      <div className="admin-page flex-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="admin-auth-card animate-fade-in">
+          <div className="admin-auth-spinner">🛡️</div>
+          <h2>Lanswitch Console</h2>
+          <p>Adminlik huquqi tekshirilmoqda...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    const botLoginUrl = "https://t.me/lanswitchbot?start=admin_login";
+    return (
+      <div className="admin-page flex-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="admin-auth-card animate-fade-in">
+          <div className="admin-auth-icon">🛡️</div>
+          <h2>Lanswitch Admin Console</h2>
+          <p className="admin-auth-desc">
+            Ushbu bo'lim faqat tizim ma'murlari uchun mo'ljallangan. Boshqaruv paneliga kirish uchun Telegram bot orqali tasdiqlang yoki havola orqali kiring.
+          </p>
+          <div className="admin-auth-actions">
+            <a href={botLoginUrl} className="btn-admin-auth-telegram">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.75-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
+              </svg>
+              <span>Telegram orqali kirish</span>
+            </a>
+            <a href="/" className="btn-admin-auth-home">
+              Bosh sahifaga qaytish
+            </a>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user.isAdmin) {
+    return (
+      <div className="admin-page flex-center" style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div className="admin-auth-card animate-fade-in">
+          <div className="admin-auth-icon error">⚠️</div>
+          <h2>Kirish taqiqlangan!</h2>
+          <p className="admin-auth-desc">
+            Hurmatli <strong>{user.fullName}</strong>, ushbu sahifa faqat administratorlar uchun. Sizning hisobingizda admin huquqlari mavjud emas.
+          </p>
+          <div className="admin-auth-actions">
+            <button className="btn-admin-auth-logout" onClick={() => logout()}>
+              Hisobdan chiqish
+            </button>
+            <a href="/" className="btn-admin-auth-home">
+              Bosh sahifaga qaytish
+            </a>
+          </div>
         </div>
       </div>
     );
@@ -851,42 +947,112 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
     <div className="admin-page animate-fade-in">
       <div className="admin-header-wrap">
         <div className="admin-brand-block">
-          <div className="admin-logo-badge">🛡️</div>
-          <div>
-            <h1 className="admin-title-text">
-              Lanswitch Console
-              <span className="admin-live-badge">● Jonli Tizim</span>
-            </h1>
-            <p className="admin-subtitle">Reklama tarqatish, tariflar, erkin to'lovlar, kvitansiyalar va boshqaruv</p>
+          <div className="admin-brand-left">
+            <div className="admin-logo-badge">🛡️</div>
+            <div>
+              <h1 className="admin-title-text">
+                Lanswitch Console
+                <span className="admin-live-badge">● Jonli Tizim</span>
+              </h1>
+              <p className="admin-subtitle">Reklama tarqatish, tariflar, erkin to'lovlar, kvitansiyalar va tizim boshqaruvi</p>
+            </div>
+          </div>
+          <div className="admin-brand-user-info">
+            <span className="admin-user-pill">
+              <span className="admin-user-dot"></span>
+              {user.fullName}
+              <span className="admin-role-badge">ADMIN</span>
+            </span>
+            <a href="https://t.me/lanswitchbot?start=admin_login" target="_blank" rel="noopener noreferrer" className="btn-admin-bot-link" title="Telegram Bot">
+              🤖 Bot Konsoli
+            </a>
+            <button className="btn-admin-header-logout" onClick={() => logout()} title="Chiqish">
+              Chiqish
+            </button>
           </div>
         </div>
 
-        {/* Quick Stat Pills */}
-        <div className="admin-stat-pills">
-          <div className="admin-stat-pill" onClick={() => { setActiveTab('users'); fetchUsers(); }} style={{ cursor: 'pointer' }} title="Foydalanuvchilar">
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#38bdf8' }} />
-            <span>Foydalanuvchilar:</span>
-            <strong>{broadcastStats?.totalUsers ?? usersList.length}</strong>
+        {/* Quick Stat Cards Grid */}
+        <div className="admin-stat-cards-grid">
+          <div
+            className="admin-stat-metric-card"
+            onClick={() => { setActiveTab('users'); fetchUsers(); }}
+            title="Foydalanuvchilar"
+          >
+            <div className="admin-metric-icon-wrap" style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8' }}>
+              <Users size={22} />
+            </div>
+            <div className="admin-metric-info">
+              <span className="admin-metric-label">Foydalanuvchilar</span>
+              <div className="admin-metric-value">{broadcastStats?.totalUsers ?? usersList.length}</div>
+              <span className="admin-metric-hint">Jami ro'yxatdan o'tganlar</span>
+            </div>
           </div>
-          <div className="admin-stat-pill" onClick={() => { setActiveTab('subscriptions'); setSubTab('receipts'); }} style={{ cursor: 'pointer' }} title="Kutilayotgan cheklar">
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#f59e0b' }} />
-            <span>Cheklar:</span>
-            <strong style={{ color: paymentRequests.filter(r => r.status === 'Pending').length > 0 ? '#ef4444' : '#10b981' }}>
-              {paymentRequests.filter(r => r.status === 'Pending').length} ta
-            </strong>
+
+          <div
+            className="admin-stat-metric-card"
+            onClick={() => { setActiveTab('subscriptions'); setSubTab('receipts'); fetchPaymentRequests(); }}
+            title="To'lov cheklari"
+          >
+            <div
+              className="admin-metric-icon-wrap"
+              style={{
+                background: paymentRequests.filter(r => r.status === 'Pending').length > 0 ? 'rgba(239, 68, 68, 0.18)' : 'rgba(16, 185, 129, 0.15)',
+                color: paymentRequests.filter(r => r.status === 'Pending').length > 0 ? '#ef4444' : '#10b981'
+              }}
+            >
+              <CreditCard size={22} />
+            </div>
+            <div className="admin-metric-info">
+              <span className="admin-metric-label">To'lov Cheklari</span>
+              <div
+                className="admin-metric-value"
+                style={{ color: paymentRequests.filter(r => r.status === 'Pending').length > 0 ? '#ef4444' : '#10b981' }}
+              >
+                {paymentRequests.filter(r => r.status === 'Pending').length} ta
+              </div>
+              <span className="admin-metric-hint">
+                {paymentRequests.filter(r => r.status === 'Pending').length > 0 ? "Kutilayotgan tekshiruv" : "Barchasi ko'rib chiqilgan"}
+              </span>
+            </div>
           </div>
-          <div className="admin-stat-pill" onClick={() => { setActiveTab('media'); fetchMedia(); }} style={{ cursor: 'pointer' }} title="Kinolar va seriallar">
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#a855f7' }} />
-            <span>Kinolar:</span>
-            <strong>{mediaList.length} ta</strong>
+
+          <div
+            className="admin-stat-metric-card"
+            onClick={() => { setActiveTab('media'); fetchMedia(); }}
+            title="Kinolar va seriallar"
+          >
+            <div className="admin-metric-icon-wrap" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc' }}>
+              <Film size={22} />
+            </div>
+            <div className="admin-metric-info">
+              <span className="admin-metric-label">Kinolar & Seriallar</span>
+              <div className="admin-metric-value">{mediaList.length} ta</div>
+              <span className="admin-metric-hint">
+                {mediaList.filter(m => m.isFilm).length} film • {mediaList.filter(m => !m.isFilm).length} serial
+              </span>
+            </div>
           </div>
-          <div className="admin-stat-pill" onClick={() => { setActiveTab('broadcast'); fetchBroadcastStats(); }} style={{ cursor: 'pointer', borderColor: 'rgba(56, 189, 248, 0.4)' }} title="Telegram foydalanuvchilari">
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#10b981' }} />
-            <span>Telegram Bot:</span>
-            <strong style={{ color: '#38bdf8' }}>{broadcastStats?.telegramUsers ?? 0} ta</strong>
+
+          <div
+            className="admin-stat-metric-card"
+            onClick={() => { setActiveTab('broadcast'); fetchBroadcastStats(); }}
+            title="Telegram Bot Foydalanuvchilari"
+          >
+            <div className="admin-metric-icon-wrap" style={{ background: 'rgba(34, 197, 94, 0.15)', color: '#4ade80' }}>
+              <Megaphone size={22} />
+            </div>
+            <div className="admin-metric-info">
+              <span className="admin-metric-label">Telegram Bot</span>
+              <div className="admin-metric-value" style={{ color: '#38bdf8' }}>
+                {broadcastStats?.telegramUsers ?? 0} ta
+              </div>
+              <span className="admin-metric-hint">Aktiv bot obunachilar</span>
+            </div>
           </div>
         </div>
 
+        {/* Top Nav Tabs */}
         <div className="admin-nav-tabs">
           <button
             className={`admin-nav-btn broadcast-pill ${activeTab === 'broadcast' ? 'active' : ''}`}
@@ -895,10 +1061,9 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
               fetchBroadcastStats();
             }}
           >
-            <span>🚀 Telegram Reklama & Broadcast</span>
-            <span style={{ background: '#22c55e', color: '#000', fontSize: '9px', fontWeight: 900, padding: '2px 5px', borderRadius: '4px', letterSpacing: '0.5px' }}>
-              REKLAMA
-            </span>
+            <Megaphone size={16} />
+            <span>Telegram Reklama</span>
+            <span className="admin-tab-tag-ad">REKLAMA</span>
           </button>
           <button
             className={`admin-nav-btn ${activeTab === 'subscriptions' ? 'active' : ''}`}
@@ -908,9 +1073,10 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
               fetchPaymentRequests();
             }}
           >
-            <span>👑 Tariflar & To'lovlar</span>
+            <CreditCard size={16} />
+            <span>Tariflar & Cheklar</span>
             {paymentRequests.filter(r => r.status === 'Pending').length > 0 && (
-              <span style={{ background: '#ef4444', color: '#fff', fontSize: '10.5px', fontWeight: 900, padding: '1px 6px', borderRadius: '10px' }}>
+              <span className="admin-tab-tag-count">
                 {paymentRequests.filter(r => r.status === 'Pending').length}
               </span>
             )}
@@ -919,25 +1085,30 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
             className={`admin-nav-btn ${activeTab === 'media' ? 'active' : ''}`}
             onClick={() => setActiveTab('media')}
           >
-            🎬 Kinolar & Seriallar
+            <Film size={16} />
+            <span>Kinolar & Seriallar</span>
+            <span className="admin-tab-tag-muted">{mediaList.length}</span>
           </button>
           <button
             className={`admin-nav-btn ${activeTab === 'categories' ? 'active' : ''}`}
             onClick={() => setActiveTab('categories')}
           >
-            📂 Janrlar
+            <FolderTree size={16} />
+            <span>Janrlar</span>
           </button>
           <button
             className={`admin-nav-btn ${activeTab === 'grammar' ? 'active' : ''}`}
             onClick={() => setActiveTab('grammar')}
           >
-            📖 Grammatika
+            <BookOpen size={16} />
+            <span>Grammatika</span>
           </button>
           <button
             className={`admin-nav-btn ${activeTab === 'users' ? 'active' : ''}`}
             onClick={() => setActiveTab('users')}
           >
-            👥 Foydalanuvchilar
+            <Users size={16} />
+            <span>Foydalanuvchilar</span>
           </button>
           <button
             className={`admin-nav-btn ${activeTab === 'archives' ? 'active' : ''}`}
@@ -946,7 +1117,8 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
               fetchArchives();
             }}
           >
-            🗄️ Arxivlar
+            <Archive size={16} />
+            <span>Arxivlar</span>
           </button>
         </div>
       </div>
@@ -1431,67 +1603,157 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
         )}
 
         {activeTab === 'media' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '15px' }}>
-              <button className="btn btn-primary" onClick={() => setIsCreatingMedia(true)}>+ Yangi Media Qo'shish</button>
+          <div className="animate-fade-in">
+            {/* Section Header */}
+            <div className="admin-section-header">
+              <div className="admin-section-title-wrap">
+                <div className="admin-section-icon" style={{ background: 'rgba(168, 85, 247, 0.15)', color: '#c084fc' }}>
+                  <Film size={24} />
+                </div>
+                <div>
+                  <h3 className="admin-section-title">Kinolar & Seriallar Boshqaruvi</h3>
+                  <p className="admin-section-sub">
+                    Barcha filmlar va seriallar ro'yxati, epizodlar, subtitrlar va video manbalarni tahrirlash ({mediaList.length} ta)
+                  </p>
+                </div>
+              </div>
+
+              <div className="admin-section-actions">
+                <button
+                  className="btn btn-admin-primary"
+                  onClick={() => setIsCreatingMedia(true)}
+                  style={{ minHeight: '46px', padding: '10px 20px', fontSize: '15px' }}
+                >
+                  <Plus size={18} />
+                  <span>Yangi Media Qo'shish</span>
+                </button>
+              </div>
             </div>
+
+            {/* Filter & Search Bar */}
+            <div className="admin-filter-bar">
+              <div className="admin-search-box">
+                <Search size={18} className="admin-search-icon" />
+                <input
+                  type="text"
+                  placeholder="Kino yoki serial nomini qidirish..."
+                  value={mediaSearchQuery}
+                  onChange={(e) => setMediaSearchQuery(e.target.value)}
+                  className="admin-search-input"
+                />
+                {mediaSearchQuery && (
+                  <button
+                    type="button"
+                    className="admin-clear-search-btn"
+                    onClick={() => setMediaSearchQuery('')}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="admin-type-filters">
+                <button
+                  type="button"
+                  className={`admin-filter-pill ${mediaTypeFilter === 'all' ? 'active' : ''}`}
+                  onClick={() => setMediaTypeFilter('all')}
+                >
+                  Barchasi ({mediaList.length})
+                </button>
+                <button
+                  type="button"
+                  className={`admin-filter-pill ${mediaTypeFilter === 'film' ? 'active' : ''}`}
+                  onClick={() => setMediaTypeFilter('film')}
+                >
+                  🎬 Kinolar ({mediaList.filter(m => m.isFilm).length})
+                </button>
+                <button
+                  type="button"
+                  className={`admin-filter-pill ${mediaTypeFilter === 'serial' ? 'active' : ''}`}
+                  onClick={() => setMediaTypeFilter('serial')}
+                >
+                  📺 Seriallar ({mediaList.filter(m => !m.isFilm).length})
+                </button>
+              </div>
+            </div>
+
+            {/* Content: Grid or Empty or Loading */}
             {loading ? (
-              <div className="flex-center" style={{ padding: '40px' }}>Yuklanmoqda...</div>
+              <div className="flex-center" style={{ padding: '60px', flexDirection: 'column', gap: '12px' }}>
+                <RefreshCw size={30} className="animate-spin" style={{ color: '#38bdf8' }} />
+                <span style={{ color: '#94a3b8', fontSize: '15px' }}>Kinolar yuklanmoqda...</span>
+              </div>
+            ) : filteredMediaList.length === 0 ? (
+              <div className="admin-empty-state">
+                <Film size={48} style={{ opacity: 0.3, marginBottom: '12px' }} />
+                <h4>Hech qanday media topilmadi</h4>
+                <p>Qidiruv bo'yicha yoki ushbu filtrda hali media mavjud emas.</p>
+                {mediaSearchQuery && (
+                  <button
+                    className="btn btn-outline-light"
+                    onClick={() => { setMediaSearchQuery(''); setMediaTypeFilter('all'); }}
+                    style={{ marginTop: '12px', padding: '8px 18px', borderRadius: '10px' }}
+                  >
+                    Qidiruvni tozalash
+                  </button>
+                )}
+              </div>
             ) : (
-          <table className="admin-table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Rasm</th>
-                <th>Nomi</th>
-                <th>Turi</th>
-                <th>Amallar</th>
-              </tr>
-            </thead>
-            <tbody>
-              {mediaList.map((media) => (
-                <tr key={media.id}>
-                  <td>{media.id}</td>
-                  <td>
-                    <img
-                      src={media.thumbnailUrl || "https://ui-avatars.com/api/?name=Media"}
-                      alt={media.title}
-                      className="admin-thumb"
-                    />
-                  </td>
-                  <td>{media.title}</td>
-                  <td>
-                    <span className={`type-badge ${media.isFilm ? 'kino-badge' : 'serial-badge'}`}>
-                      {media.isFilm ? 'KINO' : 'SERIAL'}
-                    </span>
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', gap: '10px' }}>
-                      <button
-                        className="btn btn-primary"
-                        onClick={() => setEditingMedia(media)}
-                      >
-                        Tahrirlash
-                      </button>
-                      <button
-                        className="btn btn-danger"
-                        onClick={() => handleDelete(media.id)}
-                      >
-                        O'chirish
-                      </button>
+              <div className="admin-media-grid">
+                {filteredMediaList.map((media) => (
+                  <div key={media.id} className="admin-media-card">
+                    <div className="admin-media-card-poster-wrap">
+                      <img
+                        src={media.thumbnailUrl || "https://ui-avatars.com/api/?name=Media"}
+                        alt={media.title}
+                        className="admin-media-card-poster"
+                        loading="lazy"
+                      />
+                      <span className={`admin-media-type-badge ${media.isFilm ? 'badge-film' : 'badge-serial'}`}>
+                        {media.isFilm ? '🎬 KINO' : '📺 SERIAL'}
+                      </span>
                     </div>
-                  </td>
-                </tr>
-              ))}
-              {mediaList.length === 0 && (
-                <tr>
-                  <td colSpan={5} style={{ textAlign: 'center', padding: '20px' }}>Media topilmadi</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+
+                    <div className="admin-media-card-body">
+                      <div>
+                        <div className="admin-media-card-header">
+                          <span className="admin-media-id-tag">#{media.id}</span>
+                          {media.categories && media.categories.length > 0 && (
+                            <span className="admin-media-genre-tag">{media.categories[0].name}</span>
+                          )}
+                        </div>
+
+                        <h4 className="admin-media-title" title={media.title}>
+                          {media.title}
+                        </h4>
+
+                        <p className="admin-media-desc">
+                          {media.description ? media.description : "Ushbu media uchun tavsif kiritilmagan."}
+                        </p>
+                      </div>
+
+                      <div className="admin-media-card-actions">
+                        <button
+                          type="button"
+                          className="btn-admin-action-edit"
+                          onClick={() => setEditingMedia(media)}
+                        >
+                          ✏️ Tahrirlash
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-admin-action-delete"
+                          onClick={() => handleDelete(media.id)}
+                        >
+                          🗑️ O'chirish
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-          </>
+          </div>
         )}
 
         {/* ===== SUBSCRIPTIONS & PLANS TAB ===== */}
@@ -1580,73 +1842,64 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                     {paymentRequests.map((req) => (
                       <div
                         key={req.id}
-                        style={{
-                          background: req.status === 'Pending' ? 'rgba(56, 189, 248, 0.08)' : 'rgba(255,255,255,0.03)',
-                          border: `1.5px solid ${req.status === 'Pending' ? '#38bdf8' : req.status === 'Approved' ? '#10b981' : '#ef4444'}`,
-                          borderRadius: '16px',
-                          padding: '18px',
-                          display: 'flex',
-                          flexWrap: 'wrap',
-                          gap: '16px',
-                          alignItems: 'center'
-                        }}
+                        className={`admin-receipt-card ${req.status === 'Pending' ? 'is-pending' : req.status === 'Approved' ? 'is-approved' : 'is-rejected'}`}
                       >
                         {/* Chek Screenshot Thumbnail */}
                         <div
-                          style={{ position: 'relative', width: '90px', height: '90px', borderRadius: '12px', overflow: 'hidden', cursor: 'pointer', border: '1px solid rgba(255,255,255,0.2)', flexShrink: 0 }}
+                          className="admin-receipt-thumb-box"
                           onClick={() => setViewingReceiptUrl(req.receiptImageUrl)}
+                          title="Kvitansiyani to'liq ko'rish"
                         >
                           <img
                             src={req.receiptImageUrl}
                             alt="Receipt"
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            className="admin-receipt-thumb-img"
                           />
-                          <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.3)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '11px', fontWeight: 800 }}>
+                          <div className="admin-receipt-thumb-overlay">
                             🔍 Ko'rish
                           </div>
                         </div>
 
                         {/* Ma'lumotlar */}
-                        <div style={{ flex: 1, minWidth: '240px' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                            <strong style={{ fontSize: '1.05rem', color: '#fff' }}>{req.userFullName}</strong>
-                            {req.userUsername && <span style={{ color: '#94a3b8', fontSize: '0.85rem' }}>@{req.userUsername}</span>}
-                            <span style={{ fontSize: '0.78rem', background: 'rgba(255,255,255,0.1)', padding: '2px 6px', borderRadius: '6px' }}>
+                        <div className="admin-receipt-body">
+                          <div className="admin-receipt-user-header">
+                            <strong className="admin-receipt-user-name">{req.userFullName}</strong>
+                            {req.userUsername && <span className="admin-receipt-user-handle">@{req.userUsername}</span>}
+                            <span className="admin-receipt-user-id">
                               ID: {req.userTelegramId || req.userId}
                             </span>
                           </div>
 
-                          <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.88rem', marginTop: '6px' }}>
-                            <div>
-                              <span style={{ color: '#94a3b8' }}>Tarif: </span>
-                              <strong style={{ color: '#38bdf8' }}>{req.planName}</strong>
+                          <div className="admin-receipt-metrics-row">
+                            <div className="admin-receipt-metric">
+                              <span className="metric-title">Tanlangan tarif:</span>
+                              <strong className="metric-plan">{req.planName}</strong>
                             </div>
-                            <div>
-                              <span style={{ color: '#94a3b8' }}>Kiritilgan summa: </span>
-                              <strong style={{ color: '#f59e0b', fontSize: '1rem' }}>{Number(req.amount).toLocaleString('uz-UZ')} so'm</strong>
+                            <div className="admin-receipt-metric">
+                              <span className="metric-title">Kiritilgan summa:</span>
+                              <strong className="metric-price">{Number(req.amount).toLocaleString('uz-UZ')} so'm</strong>
                             </div>
-                            <div>
-                              <span style={{ color: '#94a3b8' }}>Hisoblangan muddat: </span>
-                              <strong style={{ color: '#4ade80' }}>
+                            <div className="admin-receipt-metric">
+                              <span className="metric-title">Hisoblangan muddat:</span>
+                              <strong className="metric-duration">
                                 {Math.floor(req.calculatedDurationHours / 24)} kun {Math.round(req.calculatedDurationHours % 24)} soat
                               </strong>
                             </div>
                           </div>
 
-                          <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '6px' }}>
-                            Yuborilgan vaqt: {new Date(req.createdAt).toLocaleString('uz-UZ')}
-                            {req.processedAt && ` • Ko'rilgan: ${new Date(req.processedAt).toLocaleString('uz-UZ')} (${req.processedBy})`}
-                            {req.adminNotes && ` • Izoh: ${req.adminNotes}`}
+                          <div className="admin-receipt-meta-row">
+                            <span>🕒 Yuborilgan: {new Date(req.createdAt).toLocaleString('uz-UZ')}</span>
+                            {req.processedAt && <span> • Ko'rilgan: {new Date(req.processedAt).toLocaleString('uz-UZ')} ({req.processedBy})</span>}
+                            {req.adminNotes && <span className="admin-receipt-note"> • Izoh: {req.adminNotes}</span>}
                           </div>
                         </div>
 
                         {/* Holat & Amallar */}
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', alignItems: 'flex-end', flexShrink: 0 }}>
+                        <div className="admin-receipt-actions-col">
                           {req.status === 'Pending' ? (
-                            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                            <div className="admin-receipt-btn-group">
                               <button
-                                className="btn btn-primary"
-                                style={{ background: '#10b981', borderColor: '#10b981', padding: '6px 12px', fontSize: '0.82rem' }}
+                                className="btn-admin-receipt-approve"
                                 disabled={actionLoading}
                                 onClick={() => handleApprovePayment(req.id)}
                               >
@@ -1654,8 +1907,7 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                               </button>
 
                               <button
-                                className="btn btn-outline-light"
-                                style={{ padding: '6px 12px', fontSize: '0.82rem', borderColor: '#f59e0b', color: '#f59e0b' }}
+                                className="btn-admin-receipt-edit"
                                 disabled={actionLoading}
                                 onClick={() => {
                                   setCorrectingRequest(req);
@@ -1667,22 +1919,21 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                               </button>
 
                               <button
-                                className="btn btn-danger"
-                                style={{ padding: '6px 12px', fontSize: '0.82rem' }}
+                                className="btn-admin-receipt-reject"
                                 disabled={actionLoading}
                                 onClick={() => handleRejectPayment(req.id)}
                               >
-                                ❌ Bekor qilish (Soxta)
+                                ❌ Rad etish (Soxta)
                               </button>
                             </div>
                           ) : (
                             <div>
                               {req.status === 'Approved' ? (
-                                <span style={{ background: 'rgba(16, 185, 129, 0.2)', color: '#34d399', border: '1px solid #10b981', padding: '4px 12px', borderRadius: '10px', fontSize: '0.85rem', fontWeight: 800 }}>
+                                <span className="admin-receipt-status-pill approved">
                                   ✓ Tasdiqlangan ({req.approvedAmount?.toLocaleString('uz-UZ')} so'm)
                                 </span>
                               ) : (
-                                <span style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#f87171', border: '1px solid #ef4444', padding: '4px 12px', borderRadius: '10px', fontSize: '0.85rem', fontWeight: 800 }}>
+                                <span className="admin-receipt-status-pill rejected">
                                   ✕ Rad etilgan
                                 </span>
                               )}
@@ -1857,78 +2108,80 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 {loadingSubscriptions ? (
                   <div className="flex-center" style={{ padding: '40px' }}>Yuklanmoqda...</div>
                 ) : (
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>ID</th>
-                        <th>Foydalanuvchi</th>
-                        <th>Telegram ID</th>
-                        <th>Tarif</th>
-                        <th>Turi</th>
-                        <th>Boshlanish — Tugash</th>
-                        <th>Oxirgi Aktivatsiya</th>
-                        <th>Holat</th>
-                        <th>Amallar</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {subscriptionsList.map(sub => (
-                        <tr key={sub.id}>
-                          <td>{sub.id}</td>
-                          <td>
-                            <strong>{sub.userFullName}</strong>
-                            {sub.userUsername && <div style={{ fontSize: '0.78rem', opacity: 0.7 }}>@{sub.userUsername}</div>}
-                          </td>
-                          <td>{sub.userTelegramId}</td>
-                          <td>
-                            <span style={{ fontWeight: 600, color: '#38bdf8' }}>{sub.planName}</span>
-                          </td>
-                          <td>
-                            {sub.isTrial ? (
-                              <span style={{ background: '#f59e0b', color: '#000', padding: '2px 8px', borderRadius: '10px', fontSize: '0.75rem', fontWeight: 700 }}>
-                                Sinov
-                              </span>
-                            ) : (
-                              <span style={{ background: '#10b981', color: '#fff', padding: '2px 8px', borderRadius: '10px', fontSize: '0.75rem', fontWeight: 700 }}>
-                                Pullik
-                              </span>
-                            )}
-                          </td>
-                          <td style={{ fontSize: '0.82rem' }}>
-                            {new Date(sub.startDate).toLocaleDateString('uz-UZ')} — {new Date(sub.endDate).toLocaleDateString('uz-UZ')}
-                          </td>
-                          <td style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-                            {sub.lastActivatedAt ? new Date(sub.lastActivatedAt).toLocaleString('uz-UZ') : '—'}
-                          </td>
-                          <td>
-                            {sub.isCurrentlyActive ? (
-                              <span style={{ color: '#4ade80', fontWeight: 700 }}>● Faol</span>
-                            ) : (
-                              <span style={{ color: '#ef4444', fontWeight: 600 }}>● {sub.status === 'Cancelled' ? 'Bekor qilingan' : 'Tugagan'}</span>
-                            )}
-                          </td>
-                          <td>
-                            {sub.status === 'Active' && (
-                              <button
-                                className="btn btn-danger"
-                                style={{ padding: '4px 10px', fontSize: '0.78rem' }}
-                                onClick={() => handleCancelSubscription(sub.id)}
-                              >
-                                Bekor qilish
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                      {subscriptionsList.length === 0 && (
+                  <div className="admin-table-responsive-wrapper">
+                    <table className="admin-table">
+                      <thead>
                         <tr>
-                          <td colSpan={9} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
-                            Hali obunalar mavjud emas
-                          </td>
+                          <th>ID</th>
+                          <th>Foydalanuvchi</th>
+                          <th>Telegram ID</th>
+                          <th>Tarif</th>
+                          <th>Turi</th>
+                          <th>Boshlanish — Tugash</th>
+                          <th>Oxirgi Aktivatsiya</th>
+                          <th>Holat</th>
+                          <th>Amallar</th>
                         </tr>
-                      )}
-                    </tbody>
-                  </table>
+                      </thead>
+                      <tbody>
+                        {subscriptionsList.map(sub => (
+                          <tr key={sub.id}>
+                            <td>{sub.id}</td>
+                            <td>
+                              <strong>{sub.userFullName}</strong>
+                              {sub.userUsername && <div style={{ fontSize: '0.78rem', opacity: 0.7 }}>@{sub.userUsername}</div>}
+                            </td>
+                            <td>{sub.userTelegramId}</td>
+                            <td>
+                              <span style={{ fontWeight: 600, color: '#38bdf8' }}>{sub.planName}</span>
+                            </td>
+                            <td>
+                              {sub.isTrial ? (
+                                <span style={{ background: '#f59e0b', color: '#000', padding: '2px 8px', borderRadius: '10px', fontSize: '0.75rem', fontWeight: 700 }}>
+                                  Sinov
+                                </span>
+                              ) : (
+                                <span style={{ background: '#10b981', color: '#fff', padding: '2px 8px', borderRadius: '10px', fontSize: '0.75rem', fontWeight: 700 }}>
+                                  Pullik
+                                </span>
+                              )}
+                            </td>
+                            <td style={{ fontSize: '0.82rem' }}>
+                              {new Date(sub.startDate).toLocaleDateString('uz-UZ')} — {new Date(sub.endDate).toLocaleDateString('uz-UZ')}
+                            </td>
+                            <td style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                              {sub.lastActivatedAt ? new Date(sub.lastActivatedAt).toLocaleString('uz-UZ') : '—'}
+                            </td>
+                            <td>
+                              {sub.isCurrentlyActive ? (
+                                <span style={{ color: '#4ade80', fontWeight: 700 }}>● Faol</span>
+                              ) : (
+                                <span style={{ color: '#ef4444', fontWeight: 600 }}>● {sub.status === 'Cancelled' ? 'Bekor qilingan' : 'Tugagan'}</span>
+                              )}
+                            </td>
+                            <td>
+                              {sub.status === 'Active' && (
+                                <button
+                                  className="btn btn-danger"
+                                  style={{ padding: '4px 10px', fontSize: '0.78rem' }}
+                                  onClick={() => handleCancelSubscription(sub.id)}
+                                >
+                                  Bekor qilish
+                                </button>
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                        {subscriptionsList.length === 0 && (
+                          <tr>
+                            <td colSpan={9} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
+                              Hali obunalar mavjud emas
+                            </td>
+                          </tr>
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 )}
               </div>
             )}
@@ -1978,60 +2231,62 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                     <h5 style={{ margin: '0 0 12px 0', fontSize: '1rem', color: '#cbd5e1' }}>
                       📜 Foydalanuvchilarning obuna vaqtlari tarixi (Logs)
                     </h5>
-                    <table className="admin-table">
-                      <thead>
-                        <tr>
-                          <th>ID</th>
-                          <th>Foydalanuvchi</th>
-                          <th>Tarif</th>
-                          <th>Amal turi</th>
-                          <th>To'langan summa</th>
-                          <th>Qaysi paytdan — Qaysi paytgacha</th>
-                          <th>Vaqt hajmi</th>
-                          <th>Izohlar</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {logsAndStats?.recentLogs?.map((log: any) => (
-                          <tr key={log.id}>
-                            <td>{log.id}</td>
-                            <td>
-                              <strong>{log.userFullName}</strong>
-                              {log.userTelegramId && <div style={{ fontSize: '0.75rem', opacity: 0.7 }}>ID: {log.userTelegramId}</div>}
-                            </td>
-                            <td><strong style={{ color: '#38bdf8' }}>{log.planName}</strong></td>
-                            <td>
-                              <span style={{ fontSize: '0.78rem', background: 'rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '6px' }}>
-                                {log.actionType}
-                              </span>
-                            </td>
-                            <td>
-                              {log.amountPaid > 0 ? (
-                                <strong style={{ color: '#f59e0b' }}>{Number(log.amountPaid).toLocaleString('uz-UZ')} so'm</strong>
-                              ) : (
-                                <span style={{ opacity: 0.5 }}>0 so'm</span>
-                              )}
-                            </td>
-                            <td style={{ fontSize: '0.82rem' }}>
-                              {new Date(log.periodStart).toLocaleDateString('uz-UZ')} — {new Date(log.periodEnd).toLocaleDateString('uz-UZ')}
-                            </td>
-                            <td style={{ fontSize: '0.82rem', color: '#4ade80' }}>
-                              {Math.floor(log.durationHours / 24)} kun {Math.round(log.durationHours % 24)} soat
-                            </td>
-                            <td style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
-                              {log.notes || '—'}
-                            </td>
-                          </tr>
-                        ))}
-                        {(!logsAndStats?.recentLogs || logsAndStats.recentLogs.length === 0) && (
+                    <div className="admin-table-responsive-wrapper">
+                      <table className="admin-table">
+                        <thead>
                           <tr>
-                            <td colSpan={8} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
-                              Hozircha obuna loglari mavjud emas
-                            </td>
+                            <th>ID</th>
+                            <th>Foydalanuvchi</th>
+                            <th>Tarif</th>
+                            <th>Amal turi</th>
+                            <th>To'langan summa</th>
+                            <th>Qaysi paytdan — Qaysi paytgacha</th>
+                            <th>Vaqt hajmi</th>
+                            <th>Izohlar</th>
                           </tr>
-                        )}
-                      </tbody>
-                    </table>
+                        </thead>
+                        <tbody>
+                          {logsAndStats?.recentLogs?.map((log: any) => (
+                            <tr key={log.id}>
+                              <td>{log.id}</td>
+                              <td>
+                                <strong>{log.userFullName}</strong>
+                                {log.userTelegramId && <div style={{ fontSize: '0.75rem', opacity: 0.7 }}>ID: {log.userTelegramId}</div>}
+                              </td>
+                              <td><strong style={{ color: '#38bdf8' }}>{log.planName}</strong></td>
+                              <td>
+                                <span style={{ fontSize: '0.78rem', background: 'rgba(255,255,255,0.08)', padding: '2px 8px', borderRadius: '6px' }}>
+                                  {log.actionType}
+                                </span>
+                              </td>
+                              <td>
+                                {log.amountPaid > 0 ? (
+                                  <strong style={{ color: '#f59e0b' }}>{Number(log.amountPaid).toLocaleString('uz-UZ')} so'm</strong>
+                                ) : (
+                                  <span style={{ opacity: 0.5 }}>0 so'm</span>
+                                )}
+                              </td>
+                              <td style={{ fontSize: '0.82rem' }}>
+                                {new Date(log.periodStart).toLocaleDateString('uz-UZ')} — {new Date(log.periodEnd).toLocaleDateString('uz-UZ')}
+                              </td>
+                              <td style={{ fontSize: '0.82rem', color: '#4ade80' }}>
+                                {Math.floor(log.durationHours / 24)} kun {Math.round(log.durationHours % 24)} soat
+                              </td>
+                              <td style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                                {log.notes || '—'}
+                              </td>
+                            </tr>
+                          ))}
+                          {(!logsAndStats?.recentLogs || logsAndStats.recentLogs.length === 0) && (
+                            <tr>
+                              <td colSpan={8} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
+                                Hozircha obuna loglari mavjud emas
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 )}
               </div>
@@ -2040,188 +2295,333 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
         )}
 
         {activeTab === 'users' && (
-          <>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '15px' }}>
-              <button className="btn btn-primary" onClick={() => {
-                setNotifTargetUserId(null);
-                setIsNotifModalOpen(true);
-              }}>
-                📢 Barchaga Xabar Yuborish
-              </button>
+          <div className="animate-fade-in">
+            {/* Section Header */}
+            <div className="admin-section-header">
+              <div className="admin-section-title-wrap">
+                <div className="admin-section-icon" style={{ background: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8' }}>
+                  <Users size={24} />
+                </div>
+                <div>
+                  <h3 className="admin-section-title">Foydalanuvchilar Boshqaruvi</h3>
+                  <p className="admin-section-sub">
+                    Platformada ro'yxatdan o'tgan barcha talabalar, o'qituvchilar va adminlar ({usersList.length} nafar)
+                  </p>
+                </div>
+              </div>
+
+              <div className="admin-section-actions">
+                <button
+                  className="btn btn-admin-primary"
+                  onClick={() => {
+                    setNotifTargetUserId(null);
+                    setIsNotifModalOpen(true);
+                  }}
+                  style={{ minHeight: '46px', padding: '10px 20px', fontSize: '15px' }}
+                >
+                  <Megaphone size={18} />
+                  <span>Barchaga Xabar Yuborish</span>
+                </button>
+              </div>
             </div>
+
+            {/* Search Bar */}
+            <div className="admin-filter-bar">
+              <div className="admin-search-box" style={{ maxWidth: '520px' }}>
+                <Search size={18} className="admin-search-icon" />
+                <input
+                  type="text"
+                  placeholder="Ism, familiya yoki Telegram ID bo'yicha qidirish..."
+                  value={userSearchQuery}
+                  onChange={(e) => setUserSearchQuery(e.target.value)}
+                  className="admin-search-input"
+                />
+                {userSearchQuery && (
+                  <button
+                    type="button"
+                    className="admin-clear-search-btn"
+                    onClick={() => setUserSearchQuery('')}
+                  >
+                    ✕
+                  </button>
+                )}
+              </div>
+
+              <div className="admin-count-indicator">
+                Natijalar: <strong>{filteredUsersList.length}</strong> / {usersList.length}
+              </div>
+            </div>
+
+            {/* Users List Cards */}
             {loadingUsers ? (
-              <div className="flex-center" style={{ padding: '40px' }}>Yuklanmoqda...</div>
+              <div className="flex-center" style={{ padding: '60px', flexDirection: 'column', gap: '12px' }}>
+                <RefreshCw size={30} className="animate-spin" style={{ color: '#38bdf8' }} />
+                <span style={{ color: '#94a3b8', fontSize: '15px' }}>Foydalanuvchilar yuklanmoqda...</span>
+              </div>
+            ) : filteredUsersList.length === 0 ? (
+              <div className="admin-empty-state">
+                <Users size={48} style={{ opacity: 0.3, marginBottom: '12px' }} />
+                <h4>Foydalanuvchi topilmadi</h4>
+                <p>"{userSearchQuery}" qidiruviga mos keladigan foydalanuvchi topilmadi.</p>
+                {userSearchQuery && (
+                  <button
+                    className="btn btn-outline-light"
+                    onClick={() => setUserSearchQuery('')}
+                    style={{ marginTop: '12px', padding: '8px 18px', borderRadius: '10px' }}
+                  >
+                    Qidiruvni tozalash
+                  </button>
+                )}
+              </div>
             ) : (
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Ismi</th>
-                    <th>Telegram ID</th>
-                    <th>Admin</th>
-                    <th>Amallar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {usersList.map(u => (
-                    <tr key={u.id}>
-                      <td>{u.id}</td>
-                      <td>{u.fullName}</td>
-                      <td>{u.telegramId}</td>
-                      <td>{u.isAdmin ? 'Ha' : 'Yo\'q'}</td>
-                      <td>
-                        <button className="btn btn-outline-light" style={{ padding: '5px 10px', fontSize: '0.85rem' }} onClick={() => {
-                          setNotifTargetUserId(u.id);
-                          setIsNotifModalOpen(true);
-                        }}>
+              <div className="admin-users-grid">
+                {filteredUsersList.map((u) => {
+                  const initials = (u.fullName || 'User')
+                    .trim()
+                    .split(' ')
+                    .filter(Boolean)
+                    .map((n: string) => n[0])
+                    .join('')
+                    .toUpperCase()
+                    .slice(0, 2) || 'U';
+
+                  return (
+                    <div key={u.id} className="admin-user-card">
+                      <div className="admin-user-avatar">
+                        {initials}
+                      </div>
+
+                      <div className="admin-user-info">
+                        <div className="admin-user-top">
+                          <strong className="admin-user-name" title={u.fullName}>
+                            {u.fullName || 'Nomsiz a\'zo'}
+                          </strong>
+                          {u.isAdmin ? (
+                            <span className="admin-role-badge admin-role-admin">🛡️ Admin</span>
+                          ) : (
+                            <span className="admin-role-badge admin-role-user">👤 A'zo</span>
+                          )}
+                        </div>
+
+                        <div className="admin-user-meta">
+                          <span className="admin-user-id-badge">ID: #{u.id}</span>
+                          {u.telegramId ? (
+                            <span className="admin-user-tg-badge">TG: {u.telegramId}</span>
+                          ) : (
+                            <span className="admin-user-tg-badge muted">TG ulanmagan</span>
+                          )}
+                          {u.username && (
+                            <span className="admin-user-username">@{u.username}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="admin-user-actions">
+                        <button
+                          type="button"
+                          className="btn-admin-action-msg"
+                          onClick={() => {
+                            setNotifTargetUserId(u.id);
+                            setIsNotifModalOpen(true);
+                          }}
+                          title="Foydalanuvchiga shaxsiy xabar yuborish"
+                        >
                           💬 Xabar
                         </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {usersList.length === 0 && (
-                    <tr>
-                      <td colSpan={5} style={{ textAlign: 'center', padding: '20px' }}>Foydalanuvchilar topilmadi</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             )}
-          </>
+          </div>
         )}
 
         {activeTab === 'categories' && (
-          <div style={{ maxWidth: '520px' }}>
-            <h3 style={{ marginBottom: '20px' }}>Janrlar boshqaruvi</h3>
-
-            {/* Add new */}
-            <div style={{ display: 'flex', gap: '10px', marginBottom: '24px' }}>
-              <input
-                type="text"
-                className="form-control"
-                placeholder="Yangi janr nomi..."
-                value={newCategoryName}
-                onChange={e => setNewCategoryName(e.target.value)}
-                onKeyDown={async e => { if (e.key === 'Enter') { setSavingCategory(true); await fetch('/api/media/categories', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ name: newCategoryName.trim() }) }); setNewCategoryName(''); fetchCategories(); setSavingCategory(false); } }}
-                style={{ flex: 1 }}
-              />
-              <button
-                className="btn btn-primary"
-                disabled={!newCategoryName.trim() || savingCategory}
-                onClick={async () => {
-                  if (!newCategoryName.trim()) return;
-                  setSavingCategory(true);
-                  await fetch('/api/media/categories', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name: newCategoryName.trim() })
-                  });
-                  setNewCategoryName('');
-                  fetchCategories();
-                  setSavingCategory(false);
-                }}
-              >
-                {savingCategory ? '...' : "Qo'shish"}
-              </button>
+          <div className="admin-categories-tab animate-fade-in">
+            {/* Section Header */}
+            <div className="admin-section-header">
+              <div className="admin-section-title-wrap">
+                <div className="admin-section-icon" style={{ background: 'rgba(234, 179, 8, 0.15)', color: '#eab308' }}>
+                  <FolderTree size={24} />
+                </div>
+                <div>
+                  <h3 className="admin-section-title">Janrlar va Kategoriyalar Boshqaruvi</h3>
+                  <p className="admin-section-sub">
+                    Kinolar va seriallarni tasniflash uchun janrlar ro'yxati ({categories.length} ta mavjud)
+                  </p>
+                </div>
+              </div>
             </div>
 
-            {/* List */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-              {categories.length === 0 && <p style={{ opacity: 0.5, textAlign: 'center' }}>Hali janrlar yo'q</p>}
-              {categories.map(cat => (
-                <div key={cat.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 16px', background: 'rgba(255,255,255,0.06)', borderRadius: '10px' }}>
-                  <span style={{ fontWeight: 500 }}>{cat.name}</span>
-                  <button
-                    className="btn btn-danger"
-                    style={{ padding: '5px 12px', fontSize: '13px' }}
-                    onClick={async () => {
-                      if (!window.confirm(`"${cat.name}" janrini o'chirishga ishonchingiz komilmi?`)) return;
-                      await fetch(`/api/media/categories/${cat.id}`, { method: 'DELETE' });
+            <div className="admin-categories-box">
+              {/* Add new row */}
+              <div className="admin-category-add-row">
+                <input
+                  type="text"
+                  className="form-control admin-cat-input"
+                  placeholder="Yangi janr nomi (masalan: Fantastika, Detektiv, Drama)..."
+                  value={newCategoryName}
+                  onChange={e => setNewCategoryName(e.target.value)}
+                  onKeyDown={async e => {
+                    if (e.key === 'Enter' && newCategoryName.trim() && !savingCategory) {
+                      setSavingCategory(true);
+                      await fetch('/api/media/categories', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ name: newCategoryName.trim() })
+                      });
+                      setNewCategoryName('');
                       fetchCategories();
-                    }}
-                  >
-                    O'chirish
-                  </button>
-                </div>
-              ))}
+                      setSavingCategory(false);
+                    }
+                  }}
+                />
+                <button
+                  className="btn btn-admin-primary"
+                  disabled={!newCategoryName.trim() || savingCategory}
+                  onClick={async () => {
+                    if (!newCategoryName.trim()) return;
+                    setSavingCategory(true);
+                    await fetch('/api/media/categories', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ name: newCategoryName.trim() })
+                    });
+                    setNewCategoryName('');
+                    fetchCategories();
+                    setSavingCategory(false);
+                  }}
+                  style={{ minHeight: '48px', padding: '10px 22px', fontSize: '15px' }}
+                >
+                  <Plus size={18} />
+                  <span>{savingCategory ? "Qo'shilmoqda..." : "Janr Qo'shish"}</span>
+                </button>
+              </div>
+
+              {/* Grid */}
+              <div className="admin-categories-grid">
+                {categories.length === 0 ? (
+                  <p className="admin-empty-sub">Hozircha hech qanday janr mavjud emas.</p>
+                ) : (
+                  categories.map(cat => (
+                    <div key={cat.id} className="admin-category-card">
+                      <div className="admin-category-card-info">
+                        <span className="admin-category-id">#{cat.id}</span>
+                        <strong className="admin-category-name">{cat.name}</strong>
+                      </div>
+                      <button
+                        className="btn-admin-action-delete"
+                        onClick={async () => {
+                          if (!window.confirm(`"${cat.name}" janrini o'chirishga ishonchingiz komilmi?`)) return;
+                          await fetch(`/api/media/categories/${cat.id}`, { method: 'DELETE' });
+                          fetchCategories();
+                        }}
+                      >
+                        🗑️ O'chirish
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
             </div>
           </div>
         )}
 
         {/* ===== GRAMMAR TAB ===== */}
         {activeTab === 'grammar' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
-              <h3 style={{ margin: 0 }}>Grammatik qoidalar boshqaruvi</h3>
-              <button className="btn btn-primary" onClick={openCreateGrammar}>
-                + Yangi Qoida Qo'shish
-              </button>
+          <div className="animate-fade-in">
+            <div className="admin-section-header">
+              <div className="admin-section-title-wrap">
+                <div className="admin-section-icon" style={{ background: 'rgba(99, 102, 241, 0.15)', color: '#818cf8' }}>
+                  <BookOpen size={24} />
+                </div>
+                <div>
+                  <h3 className="admin-section-title">Grammatik Qoidalar Boshqaruvi</h3>
+                  <p className="admin-section-sub">
+                    Ingliz va Rus tillari grammatika qoidalari, formulalari va tahlillari ({grammarList.length} ta)
+                  </p>
+                </div>
+              </div>
+
+              <div className="admin-section-actions">
+                <button
+                  className="btn btn-admin-primary"
+                  onClick={openCreateGrammar}
+                  style={{ minHeight: '46px', padding: '10px 20px', fontSize: '15px' }}
+                >
+                  <Plus size={18} />
+                  <span>Yangi Qoida Qo'shish</span>
+                </button>
+              </div>
             </div>
 
             {loadingGrammar ? (
               <div className="flex-center" style={{ padding: '40px' }}>Yuklanmoqda...</div>
             ) : (
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Nomi (Formula)</th>
-                    <th>Tavsif</th>
-                    <th>Til ID</th>
-                    <th>Amallar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {grammarList.map(g => (
-                    <tr key={g.id}>
-                      <td style={{ width: '60px' }}>{g.id}</td>
-                      <td>
-                        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{g.name}</span>
-                      </td>
-                      <td style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', maxWidth: '300px' }}>
-                        <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                          {g.description}
-                        </span>
-                      </td>
-                      <td>
-                        <span className="grammar-lang-badge">{g.languageId === 1 ? '🇬🇧 EN' : g.languageId === 2 ? '🇷🇺 RU' : `ID:${g.languageId}`}</span>
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', gap: '8px' }}>
-                          <button
-                            className="btn btn-outline-light"
-                            style={{ padding: '5px 10px', fontSize: '0.82rem' }}
-                            onClick={() => { setPreviewGrammar(g); setGrammarPreviewOpen(true); }}
-                          >
-                            👁 Ko'rish
-                          </button>
-                          <button
-                            className="btn btn-primary"
-                            style={{ padding: '5px 10px', fontSize: '0.82rem' }}
-                            onClick={() => openEditGrammar(g)}
-                          >
-                            ✏️ Tahrirlash
-                          </button>
-                          <button
-                            className="btn btn-danger"
-                            style={{ padding: '5px 10px', fontSize: '0.82rem' }}
-                            onClick={() => handleDeleteGrammar(g.id)}
-                          >
-                            O'chirish
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                  {grammarList.length === 0 && (
+              <div className="admin-table-responsive-wrapper">
+                <table className="admin-table">
+                  <thead>
                     <tr>
-                      <td colSpan={5} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
-                        Hali grammatik qoidalar yo'q
-                      </td>
+                      <th>ID</th>
+                      <th>Nomi (Formula)</th>
+                      <th>Tavsif</th>
+                      <th>Til ID</th>
+                      <th>Amallar</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {grammarList.map(g => (
+                      <tr key={g.id}>
+                        <td style={{ width: '60px' }}>{g.id}</td>
+                        <td>
+                          <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{g.name}</span>
+                        </td>
+                        <td style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', maxWidth: '300px' }}>
+                          <span style={{ display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                            {g.description}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="grammar-lang-badge">{g.languageId === 1 ? '🇬🇧 EN' : g.languageId === 2 ? '🇷🇺 RU' : `ID:${g.languageId}`}</span>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: '8px' }}>
+                            <button
+                              className="btn btn-outline-light"
+                              style={{ padding: '5px 10px', fontSize: '0.82rem' }}
+                              onClick={() => { setPreviewGrammar(g); setGrammarPreviewOpen(true); }}
+                            >
+                              👁 Ko'rish
+                            </button>
+                            <button
+                              className="btn btn-primary"
+                              style={{ padding: '5px 10px', fontSize: '0.82rem' }}
+                              onClick={() => openEditGrammar(g)}
+                            >
+                              ✏️ Tahrirlash
+                            </button>
+                            <button
+                              className="btn btn-danger"
+                              style={{ padding: '5px 10px', fontSize: '0.82rem' }}
+                              onClick={() => handleDeleteGrammar(g.id)}
+                            >
+                              O'chirish
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                    {grammarList.length === 0 && (
+                      <tr>
+                        <td colSpan={5} style={{ textAlign: 'center', padding: '30px', opacity: 0.5 }}>
+                          Hali grammatik qoidalar yo'q
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}
@@ -2231,18 +2631,20 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
         {/* ========================================================== */}
         {activeTab === 'archives' && (
           <div className="animate-fade-in">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '12px' }}>
-              <div>
-                <h3 style={{ margin: 0, fontSize: '1.3rem', color: '#fff', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Archive size={22} color="#f59e0b" />
-                  <span>O'chirilgan Ma'lumotlar Arxiv Bazasi</span>
-                </h3>
-                <p style={{ margin: '4px 0 0 0', color: '#94a3b8', fontSize: '0.85rem' }}>
-                  O'chirilgan guruhlar, topshiriqlar va materiallar alohida xavfsiz SQLite bazada to'liq JSON snapshot sifatida saqlanadi.
-                </p>
+            <div className="admin-section-header">
+              <div className="admin-section-title-wrap">
+                <div className="admin-section-icon" style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#f59e0b' }}>
+                  <Archive size={24} />
+                </div>
+                <div>
+                  <h3 className="admin-section-title">O'chirilgan Ma'lumotlar Arxiv Bazasi</h3>
+                  <p className="admin-section-sub">
+                    O'chirilgan guruhlar, topshiriqlar va materiallar alohida bazada to'liq JSON snapshot sifatida saqlanadi.
+                  </p>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <div className="admin-section-actions">
                 <select
                   className="form-control"
                   value={archiveEntityType}
@@ -2250,7 +2652,7 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                     setArchiveEntityType(e.target.value);
                     setTimeout(fetchArchives, 10);
                   }}
-                  style={{ width: 'auto', fontSize: '13px' }}
+                  style={{ width: 'auto', minHeight: '44px', fontSize: '14px', borderRadius: '12px' }}
                 >
                   <option value="all">Barcha obyektlar</option>
                   <option value="group">Guruhlar</option>
@@ -2259,20 +2661,21 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 </select>
 
                 <button
-                  className="btn btn-outline-light"
+                  className="btn btn-admin-danger"
                   onClick={handleCleanupArchives}
-                  style={{ fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}
+                  style={{ minHeight: '44px', padding: '8px 16px', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
-                  <Trash2 size={14} color="#ef4444" />
+                  <Trash2 size={16} />
                   <span>Arxivni Tozalash</span>
                 </button>
 
                 <button
-                  className="btn btn-outline-light"
+                  className="btn btn-admin-outline"
                   onClick={fetchArchives}
-                  style={{ fontSize: '12px' }}
+                  style={{ minHeight: '44px', padding: '8px 16px', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}
                 >
-                  🔄 Yangilash
+                  <RefreshCw size={16} />
+                  <span>Yangilash</span>
                 </button>
               </div>
             </div>
@@ -2280,72 +2683,74 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
             {loadingArchives ? (
               <div className="flex-center" style={{ padding: '50px' }}>Yuklanmoqda...</div>
             ) : (
-              <table className="admin-table">
-                <thead>
-                  <tr>
-                    <th>ID</th>
-                    <th>Turi</th>
-                    <th>Asl ID</th>
-                    <th>O'chirgan Foydalanuvchi</th>
-                    <th>O'chirish Sababi</th>
-                    <th>O'chirilgan Sana</th>
-                    <th>Amallar</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {archivesList.map((item) => (
-                    <tr key={item.id}>
-                      <td>{item.id}</td>
-                      <td>
-                        <span style={{
-                          background: item.entityType === 'group' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(168, 85, 247, 0.15)',
-                          color: item.entityType === 'group' ? '#38bdf8' : '#c084fc',
-                          padding: '3px 8px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontWeight: 700,
-                          textTransform: 'uppercase'
-                        }}>
-                          {item.entityType}
-                        </span>
-                      </td>
-                      <td>#{item.originalEntityId}</td>
-                      <td>
-                        <strong>{item.deletedByUserName || 'Noma\'lum'}</strong>
-                        <div style={{ fontSize: '11px', color: '#94a3b8' }}>ID: {item.deletedByUserId}</div>
-                      </td>
-                      <td style={{ maxWidth: '240px', fontSize: '12px', color: '#cbd5e1' }}>
-                        {item.reason || 'Tarif limiti yoki foydalanuvchi so\'rovi'}
-                      </td>
-                      <td style={{ fontSize: '12px' }}>
-                        {new Date(item.archivedAt).toLocaleString('uz-UZ')}
-                      </td>
-                      <td>
-                        <button
-                          className="btn btn-outline-light"
-                          style={{ padding: '4px 10px', fontSize: '12px' }}
-                          onClick={() => {
-                            try {
-                              setSelectedArchiveJson(JSON.parse(item.dataJson));
-                            } catch {
-                              setSelectedArchiveJson(item.dataJson);
-                            }
-                          }}
-                        >
-                          👁️ JSON Snapshot
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {archivesList.length === 0 && (
+              <div className="admin-table-responsive-wrapper">
+                <table className="admin-table">
+                  <thead>
                     <tr>
-                      <td colSpan={7} style={{ textAlign: 'center', padding: '40px', opacity: 0.5 }}>
-                        Arxivda hozircha o'chirilgan ma'lumotlar mavjud emas
-                      </td>
+                      <th>ID</th>
+                      <th>Turi</th>
+                      <th>Asl ID</th>
+                      <th>O'chirgan Foydalanuvchi</th>
+                      <th>O'chirish Sababi</th>
+                      <th>O'chirilgan Sana</th>
+                      <th>Amallar</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {archivesList.map((item) => (
+                      <tr key={item.id}>
+                        <td>{item.id}</td>
+                        <td>
+                          <span style={{
+                            background: item.entityType === 'group' ? 'rgba(56, 189, 248, 0.15)' : 'rgba(168, 85, 247, 0.15)',
+                            color: item.entityType === 'group' ? '#38bdf8' : '#c084fc',
+                            padding: '3px 8px',
+                            borderRadius: '6px',
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            textTransform: 'uppercase'
+                          }}>
+                            {item.entityType}
+                          </span>
+                        </td>
+                        <td>#{item.originalEntityId}</td>
+                        <td>
+                          <strong>{item.deletedByUserName || 'Noma\'lum'}</strong>
+                          <div style={{ fontSize: '11px', color: '#94a3b8' }}>ID: {item.deletedByUserId}</div>
+                        </td>
+                        <td style={{ maxWidth: '240px', fontSize: '12px', color: '#cbd5e1' }}>
+                          {item.reason || 'Tarif limiti yoki foydalanuvchi so\'rovi'}
+                        </td>
+                        <td style={{ fontSize: '12px' }}>
+                          {new Date(item.archivedAt).toLocaleString('uz-UZ')}
+                        </td>
+                        <td>
+                          <button
+                            className="btn btn-outline-light"
+                            style={{ padding: '4px 10px', fontSize: '12px' }}
+                            onClick={() => {
+                              try {
+                                setSelectedArchiveJson(JSON.parse(item.dataJson));
+                              } catch {
+                                setSelectedArchiveJson(item.dataJson);
+                              }
+                            }}
+                          >
+                            👁️ JSON Snapshot
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {archivesList.length === 0 && (
+                      <tr>
+                        <td colSpan={7} style={{ textAlign: 'center', padding: '40px', opacity: 0.5 }}>
+                          Arxivda hozircha o'chirilgan ma'lumotlar mavjud emas
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
           </div>
         )}
@@ -2906,7 +3311,11 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 fontSize: '12px',
                 fontFamily: 'monospace',
                 overflowX: 'auto',
-                maxHeight: '480px'
+                maxHeight: '480px',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                maxWidth: '100%',
+                boxSizing: 'border-box'
               }}>
                 {typeof selectedArchiveJson === 'string' ? selectedArchiveJson : JSON.stringify(selectedArchiveJson, null, 2)}
               </pre>
@@ -2914,6 +3323,134 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
           </div>
         </div>
       )}
+
+      {/* ========================================================== */}
+      {/* 🚀 FIXED BOTTOM NAVIGATION DOCKED BAR                      */}
+      {/* ========================================================== */}
+      <nav className="admin-bottom-nav">
+        <div className="admin-bottom-nav-inner">
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'broadcast' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('broadcast');
+              fetchBroadcastStats();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Telegram Reklama & Broadcast"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <Megaphone size={20} />
+              <span className="admin-nav-ad-pill">PROMO</span>
+            </div>
+            <span className="admin-nav-item-text">Reklama</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('subscriptions');
+              fetchSubscriptions();
+              fetchPaymentRequests();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Tariflar & To'lov Cheklari"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <CreditCard size={20} />
+              {paymentRequests.filter(r => r.status === 'Pending').length > 0 && (
+                <span className="admin-nav-badge-count">
+                  {paymentRequests.filter(r => r.status === 'Pending').length}
+                </span>
+              )}
+            </div>
+            <span className="admin-nav-item-text">Tariflar</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'media' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('media');
+              fetchMedia();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Kinolar & Seriallar"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <Film size={20} />
+              <span className="admin-nav-stat-sub">{mediaList.length}</span>
+            </div>
+            <span className="admin-nav-item-text">Kinolar</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'categories' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('categories');
+              fetchCategories();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Janrlar"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <FolderTree size={20} />
+            </div>
+            <span className="admin-nav-item-text">Janrlar</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'grammar' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('grammar');
+              fetchGrammar();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Grammatika"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <BookOpen size={20} />
+            </div>
+            <span className="admin-nav-item-text">Grammatika</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'users' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('users');
+              fetchUsers();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Foydalanuvchilar"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <Users size={20} />
+              <span className="admin-nav-stat-sub">{broadcastStats?.totalUsers ?? usersList.length}</span>
+            </div>
+            <span className="admin-nav-item-text">A'zolar</span>
+          </button>
+
+          <button
+            type="button"
+            className={`admin-bottom-nav-item ${activeTab === 'archives' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('archives');
+              fetchArchives();
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            title="Arxivlar"
+          >
+            <div className="admin-nav-item-icon-wrap">
+              <Archive size={20} />
+            </div>
+            <span className="admin-nav-item-text">Arxiv</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 };

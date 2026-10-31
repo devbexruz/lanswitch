@@ -315,8 +315,8 @@ public class TelegramBotAppService : ITelegramBotAppService
             }
             if (message.Text.StartsWith("/admin"))
             {
-                if (user.IsAdmin) await ShowAdminMenuAsync(chatId);
-                else await _botClient.SendMessage(chatId, "❌ Sizda admin huquqlari yo'q.");
+                if (user.IsAdmin) await ShowAdminMenuAsync(chatId, user);
+                else await _botClient.SendMessage(chatId, "❌ <b>Sizda adminlik huquqlari mavjud emas.</b>", parseMode: ParseMode.Html);
                 return;
             }
         }
@@ -599,6 +599,19 @@ public class TelegramBotAppService : ITelegramBotAppService
                 }
             }
 
+            if (payload == "admin" || payload == "admin_login" || payload == "admin_panel")
+            {
+                if (user.IsAdmin)
+                {
+                    await ShowAdminMenuAsync(chatId, user);
+                }
+                else
+                {
+                    await _botClient.SendMessage(chatId, "❌ <b>Sizda adminlik huquqlari mavjud emas.</b> Faqat ro'yxatdan o'tgan administratorlar kirishi mumkin.", parseMode: ParseMode.Html);
+                }
+                return;
+            }
+
             if (user.IsAdmin)
             {
                 if (payload.StartsWith("upload_film_"))
@@ -725,6 +738,12 @@ public class TelegramBotAppService : ITelegramBotAppService
         var teacherGroups = await db.TelegramGroups
             .Where(g => g.OwnerId == user.Id && g.IsActive)
             .ToListAsync();
+
+        if (user.IsAdmin)
+        {
+            await ShowAdminMenuAsync(chatId, user);
+            return;
+        }
 
         // =====================================================================
         // HOLAT 1: FOYDALANUVCHIDA FAOL OBUNA MAVJUD (Customized Subscription Message)
@@ -854,22 +873,18 @@ public class TelegramBotAppService : ITelegramBotAppService
 
         if (canClaimBonus)
         {
-            // Yangi foydalanuvchi yoki hali tarif belgilanmagan: Tarmoqlangan qisqa kirish menyusi
+            // Yangi foydalanuvchi: 25,000 so'm bonus va Student / O'qituvchi tanlovi
             var welcomeMsg = $"Assalomu alaykum, <b>{user.FullName}</b>! 👋\n" +
-                             $"<b>Lanswitch</b> ta'lim platformasiga xush kelibsiz.\n\n" +
-                             $"🎁 <b>Boshlang'ich bonus:</b> Yangi foydalanuvchilar uchun <b>{bonusAmount:N0} so'm</b> bepul bonus tayyor!\n\n" +
-                             $"Platformadan qaysi maqsadda foydalanmoqchisiz? O'zingizga mos bo'limni tanlang 👇";
+                             $"<b>Lanswitch</b> ta'lim platformasiga xush kelibsiz!\n\n" +
+                             $"🎁 Sizga tizimdan to'liq foydalanishingiz uchun <b>{bonusAmount:N0} so'm</b> bepul bonus taqdim etiladi!\n\n" +
+                             $"Platformadan student bo'lib ishlatasizmi toki O'qituvchi? Tanlang 👇";
 
             var branchingKeyboard = new InlineKeyboardMarkup(new[]
             {
                 new[]
                 {
-                    InlineKeyboardButton.WithCallbackData("🎓 Men O'quvchiman / Talaba", "branch:student"),
-                    InlineKeyboardButton.WithCallbackData("👨‍🏫 Men O'qituvchiman", "branch:teacher")
-                },
-                new[]
-                {
-                    InlineKeyboardButton.WithWebApp("🚀 To'g'ridan-to'g'ri ilovaga kirish", new Telegram.Bot.Types.WebAppInfo { Url = studentTmaUrl })
+                    InlineKeyboardButton.WithCallbackData("🎁 Student (O'quvchi)", "init_role:student"),
+                    InlineKeyboardButton.WithCallbackData("🎁 O'qituvchi (Ustoz)", "init_role:teacher")
                 }
             });
 
@@ -1326,33 +1341,65 @@ public class TelegramBotAppService : ITelegramBotAppService
         }
     }
 
-    private async Task ShowAdminMenuAsync(long chatId)
+    private async Task ShowAdminMenuAsync(long chatId, Lanswitch.Domain.Entities.User? user = null)
     {
+        user ??= await _userRepository.GetByTelegramIdAsync(chatId.ToString());
+        if (user == null || !user.IsAdmin)
+        {
+            await _botClient.SendMessage(chatId, "❌ <b>Sizda adminlik huquqlari mavjud emas.</b>", parseMode: ParseMode.Html);
+            return;
+        }
+
         string frontendHost = _configuration.GetValue<string>("Frontend:Host", "lanswitch.developerlogic.uz");
-        var adminUrl = $"https://{frontendHost}/admin";
+
+        // Fresh login token for seamless web access (Magic Link)
+        user.LoginToken = Guid.NewGuid().ToString("N");
+        user.LoginTokenExpiry = DateTime.UtcNow.AddDays(7);
+        _userRepository.Update(user);
+
+        var adminTmaUrl = $"https://{frontendHost}/admin?user_id={user.Id}&telegram_id={user.TelegramId}";
+        var adminWebLoginUrl = $"https://{frontendHost}/auth/login?token={user.LoginToken}&redirect=/admin";
+        var studentTmaUrl = $"https://{frontendHost}/student?role=student&user_id={user.Id}&telegram_id={user.TelegramId}";
+        var teacherTmaUrl = $"https://{frontendHost}/teacher?role=teacher&user_id={user.Id}&telegram_id={user.TelegramId}";
 
         var keyboard = new InlineKeyboardMarkup(new[]
         {
             new[]
             {
-                InlineKeyboardButton.WithWebApp("🛡️ WebApp Admin Panel", new WebAppInfo { Url = adminUrl })
+                InlineKeyboardButton.WithWebApp("🛡️ WebApp Admin Panel (Telegram ichida)", new WebAppInfo { Url = adminTmaUrl })
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData("🎬 Kino qo'shish", "admin_add_movie")
+                InlineKeyboardButton.WithUrl("🌐 Web orqali kirish (Brauzerda)", adminWebLoginUrl)
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData("📺 Yangi Serial", "admin_add_series"),
-                InlineKeyboardButton.WithCallbackData("📂 Qism (ep) qo'shish", "admin_add_episode_existing")
+                InlineKeyboardButton.WithWebApp("🎓 O'quvchi ilovasi", new WebAppInfo { Url = studentTmaUrl }),
+                InlineKeyboardButton.WithWebApp("👨‍🏫 O'qituvchi bo'limi", new WebAppInfo { Url = teacherTmaUrl })
             },
             new[]
             {
-                InlineKeyboardButton.WithCallbackData("📚 So'z qo'shish", "admin_add_word"),
+                InlineKeyboardButton.WithCallbackData("🎬 Kino qo'shish", "admin_add_movie"),
+                InlineKeyboardButton.WithCallbackData("📺 Yangi Serial", "admin_add_series")
+            },
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData("📂 Qism (ep) qo'shish", "admin_add_episode_existing"),
+                InlineKeyboardButton.WithCallbackData("📚 So'z qo'shish", "admin_add_word")
+            },
+            new[]
+            {
                 InlineKeyboardButton.WithCallbackData("❌ Bekor qilish", "admin_cancel")
             }
         });
-        await _botClient.SendMessage(chatId, "🛠 *Admin Panel*\nWebApp orqali to'liq boshqarish yoki quyidagi menyudan foydalaning:", parseMode: ParseMode.Markdown, replyMarkup: keyboard);
+
+        var messageText = "🛠 <b>Lanswitch Admin Console</b>\n\n" +
+                          "Boshqaruv paneliga 2 xil usulda kirishingiz mumkin:\n" +
+                          "1️⃣ <b>Telegram WebApp (TMA)</b> — bot oynasini yopmasdan to'g'ridan-to'g'ri Telegram ichida to'liq boshqarish.\n" +
+                          "2️⃣ <b>Web Brauzer</b> — kompyuter yoki telefon brauzerida parolsiz bir martalik havola orqali ochish (Magic Link).\n\n" +
+                          "<i>Quyidagi tugmalardan birini tanlang:</i>";
+
+        await _botClient.SendMessage(chatId, messageText, parseMode: ParseMode.Html, replyMarkup: keyboard);
     }
 
     private async Task HandleCallbackQueryAsync(CallbackQuery callbackQuery)
@@ -1362,10 +1409,207 @@ public class TelegramBotAppService : ITelegramBotAppService
         
         var user = await GetOrCreateUserAsync(callbackQuery.From);
 
+        // Boshlang'ich tanlov: Student yoki O'qituvchi
+        if (data != null && data.StartsWith("init_role:"))
+        {
+            var roleChoice = data.Replace("init_role:", "");
+            if (roleChoice == "student")
+            {
+                using var scope = _scopeFactory.CreateScope();
+                var subService = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                
+                var dbUser = await db.Users.FindAsync(user.Id);
+                if (dbUser != null)
+                {
+                    dbUser.Role = "Student";
+                    await db.SaveChangesAsync();
+                    user.Role = dbUser.Role;
+                }
+
+                if (!user.HasReceivedInitialBonus)
+                {
+                    try
+                    {
+                        await subService.ClaimInitialBonusAsync(user.Id, "student_monthly");
+                        user.HasReceivedInitialBonus = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.WriteLine($"Error claiming student bonus: {ex.Message}");
+                    }
+                }
+
+                var bonusText = $"🎉 <b>Tabriklaymiz!</b> Sizga <b>25,000 so'm</b> bonus taqdim etildi va <b>Student Premium</b> tarifi faollashtirildi!\n\n" +
+                                $"🎯 <b>Qaysi tilni o'rganyapsiz?</b> Iltimos, tanlang 👇";
+                var langKb = new InlineKeyboardMarkup(new[]
+                {
+                    new[]
+                    {
+                        InlineKeyboardButton.WithCallbackData("🇬🇧 Ingliz tili", "set_lang:student:2"),
+                        InlineKeyboardButton.WithCallbackData("🇷🇺 Rus tili", "set_lang:student:3")
+                    }
+                });
+                await SendOrEditMessageAsync(chatId, callbackQuery.Message!.MessageId, bonusText, langKb);
+            }
+            else if (roleChoice == "teacher")
+            {
+                var teacherExplainText = $"👨‍🏫 <b>O'qituvchi / Repetitor bo'limi</b>\n\n" +
+                                         $"O'quvchilaringiz darslarini, topshiriqlarini va testlarini 100% avtomatlashtiring!\n\n" +
+                                         $"🎁 Sizga beriladigan <b>25,000 so'm</b> bepul bonus tanlagan o'qituvchi tarifingizga to'g'ridan-to'g'ri ulanadi va hisobingizdan real-time sarflanadi.\n\n" +
+                                         $"👇 <i>O'zingizga mos tarifni tanlang:</i>";
+                var teacherPlansKb = new InlineKeyboardMarkup(new[]
+                {
+                    new[] { InlineKeyboardButton.WithCallbackData("⚡️ Ustoz Standart (99,000 so'm/oy)", "claim_teacher:teacher_standart") },
+                    new[] { InlineKeyboardButton.WithCallbackData("🚀 Ustoz Pro (189,000 so'm/oy)", "claim_teacher:teacher_pro") },
+                    new[] { InlineKeyboardButton.WithCallbackData("👑 Ustoz Max (249,000 so'm/oy)", "claim_teacher:teacher_max") },
+                    new[] { InlineKeyboardButton.WithCallbackData("⬅️ Ortga", "branch:back_to_welcome") }
+                });
+                await SendOrEditMessageAsync(chatId, callbackQuery.Message!.MessageId, teacherExplainText, teacherPlansKb);
+            }
+
+            try { await _botClient.AnswerCallbackQuery(callbackQuery.Id); } catch { }
+            return;
+        }
+
+        // O'qituvchi tarifini tanlaganda bonus bilan faollashtirish
+        if (data != null && data.StartsWith("claim_teacher:"))
+        {
+            var planId = data.Replace("claim_teacher:", "");
+            using var scope = _scopeFactory.CreateScope();
+            var subService = scope.ServiceProvider.GetRequiredService<ISubscriptionService>();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            var dbUser = await db.Users.FindAsync(user.Id);
+            if (dbUser != null)
+            {
+                dbUser.Role = "Teacher";
+                await db.SaveChangesAsync();
+                user.Role = dbUser.Role;
+            }
+
+            if (!user.HasReceivedInitialBonus)
+            {
+                try
+                {
+                    await subService.ClaimInitialBonusAsync(user.Id, planId);
+                    user.HasReceivedInitialBonus = true;
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"Error claiming teacher bonus: {ex.Message}");
+                }
+            }
+
+            var teacherLangText = $"🎉 <b>Tabriklaymiz!</b> Sizga <b>25,000 so'm</b> bonus taqdim etildi va O'qituvchi tarifi ulandi!\n\n" +
+                                  $"👨‍🏫 <b>Qaysi tilda dars o'tmoqchisiz?</b> Iltimos, tanlang 👇";
+            var langKb = new InlineKeyboardMarkup(new[]
+            {
+                new[]
+                {
+                    InlineKeyboardButton.WithCallbackData("🇬🇧 Ingliz tili", "set_lang:teacher:2"),
+                    InlineKeyboardButton.WithCallbackData("🇷🇺 Rus tili", "set_lang:teacher:3")
+                }
+            });
+            await SendOrEditMessageAsync(chatId, callbackQuery.Message!.MessageId, teacherLangText, langKb);
+            try { await _botClient.AnswerCallbackQuery(callbackQuery.Id); } catch { }
+            return;
+        }
+
+        // Tilni belgilash: set_lang:{role}:{langId}
+        if (data != null && data.StartsWith("set_lang:"))
+        {
+            var parts = data.Split(':');
+            var role = parts.Length > 1 ? parts[1] : "student";
+            var langId = parts.Length > 2 && long.TryParse(parts[2], out var parsedId) ? parsedId : 2;
+
+            using var scope = _scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            var dbUser = await db.Users.FindAsync(user.Id);
+            if (dbUser != null)
+            {
+                if (role == "teacher") dbUser.Role = "Teacher";
+                else dbUser.Role = "Student";
+                await db.SaveChangesAsync();
+                user.Role = dbUser.Role;
+            }
+
+            var existing = await db.LearningLanguages.FirstOrDefaultAsync(ll => ll.UserId == user.Id);
+            if (existing != null)
+            {
+                existing.LanguageId = langId;
+                existing.Level = "General";
+            }
+            else
+            {
+                db.LearningLanguages.Add(new LearningLanguage
+                {
+                    UserId = user.Id,
+                    LanguageId = langId,
+                    Level = "General"
+                });
+            }
+            await db.SaveChangesAsync();
+
+            string langCode = langId == 3 ? "ru" : "en";
+            string langName = langId == 3 ? "Rus tili 🇷🇺" : "Ingliz tili 🇬🇧";
+            string frontend_host = _configuration.GetValue<string>("Frontend:Host", "lanswitch.developerlogic.uz");
+
+            if (role == "teacher")
+            {
+                var teacherTmaUrl = $"https://{frontend_host}/teacher?role=teacher&user_id={user.Id}&telegram_id={user.TelegramId}&lang={langCode}";
+                var loginUrl = $"https://{frontend_host}/api/auth/redirect?token={user.LoginToken}&lang={langCode}";
+                var me = await _botClient.GetMe();
+                var botUsername = me.Username ?? "lanswitchbot";
+
+                var text = $"✅ <b>Barchasi tayyor, Ustoz!</b>\n\n" +
+                           $"🎯 Dars o'tish tili: <b>{langName}</b>\n\n" +
+                           $"O'quvchilar guruhingizni ulang va dars jarayonini to'liq avtomatlashtiring! 👨‍🏫";
+                var kb = new InlineKeyboardMarkup(new[]
+                {
+                    new[] { InlineKeyboardButton.WithWebApp("🖥 O'qituvchi Paneli (Mini App)", new Telegram.Bot.Types.WebAppInfo { Url = teacherTmaUrl }) },
+                    new[]
+                    {
+                        InlineKeyboardButton.WithUrl("➕ Botni guruhga qo'shish", $"https://t.me/{botUsername}?startgroup=true"),
+                        InlineKeyboardButton.WithUrl("🌐 Web orqali kirish", loginUrl)
+                    }
+                });
+                await SendOrEditMessageAsync(chatId, callbackQuery.Message!.MessageId, text, kb);
+            }
+            else
+            {
+                var studentTmaUrl = $"https://{frontend_host}/student?role=student&user_id={user.Id}&telegram_id={user.TelegramId}&lang={langCode}";
+                var text = $"✅ <b>Barchasi tayyor!</b>\n\n" +
+                           $"🎯 Tanlangan til: <b>{langName}</b>\n\n" +
+                           $"Endi kinolarni tomosha qiling, yangi so'zlarni yodlang va darslarni boshlang! 🚀";
+                var kb = new InlineKeyboardMarkup(new[]
+                {
+                    new[] { InlineKeyboardButton.WithWebApp("🚀 Ilovani ochish (Mini App)", new Telegram.Bot.Types.WebAppInfo { Url = studentTmaUrl }) },
+                    new[]
+                    {
+                        InlineKeyboardButton.WithWebApp("🎬 Kinolar", new Telegram.Bot.Types.WebAppInfo { Url = $"{studentTmaUrl}&tab=movies" }),
+                        InlineKeyboardButton.WithWebApp("📖 Lug'at", new Telegram.Bot.Types.WebAppInfo { Url = $"{studentTmaUrl}&tab=vocabulary" })
+                    }
+                });
+                await SendOrEditMessageAsync(chatId, callbackQuery.Message!.MessageId, text, kb);
+            }
+
+            try { await _botClient.AnswerCallbackQuery(callbackQuery.Id); } catch { }
+            return;
+        }
+
         // Tarmoqlangan start menyu callbacklari
         if (data != null && data.StartsWith("branch:"))
         {
             var branchKey = data.Replace("branch:", "");
+            if (branchKey == "back_to_welcome")
+            {
+                await SendCustomizedStartMessageAsync(chatId, user, callbackQuery.Message!.MessageId);
+                try { await _botClient.AnswerCallbackQuery(callbackQuery.Id); } catch { }
+                return;
+            }
+
             if (branchKey == "student" || branchKey == "teacher")
             {
                 using var scope = _scopeFactory.CreateScope();
@@ -2327,6 +2571,9 @@ public class TelegramBotAppService : ITelegramBotAppService
 
             bool isDirectlyAddressingAi = isReplyingToBot || mentionsBot || hasAiVocative || hasLanswitchVocative;
 
+            // Guruh tilini aniqlash (2: Ingliz tili, 3: Rus tili)
+            string targetLanguage = (group.LanguageId == 3) ? "Rus tili" : "Ingliz tili";
+
             // 4. Intent (maqsad)ni tahlil qilish
             var lowerContent = rawContent.ToLowerInvariant().Trim();
 
@@ -2357,7 +2604,7 @@ public class TelegramBotAppService : ITelegramBotAppService
             else
             {
                 // AI orqali aniqlash
-                var classification = await gemini.ClassifyGroupMessageIntentAsync(rawContent, isTeacher);
+                var classification = await gemini.ClassifyGroupMessageIntentAsync(rawContent, isTeacher, targetLanguage);
                 intent = classification.Intent ?? "CasualChat";
                 if (classification.IsDirectlyAddressingAi)
                 {
@@ -2366,7 +2613,7 @@ public class TelegramBotAppService : ITelegramBotAppService
             }
 
             // 5. Rate limit tekshiruvi: Soatiga maksimal 5 ta savol (Har bir premium foydalanuvchi uchun)
-            if (intent == "AskHomework" || intent == "AskEnglishQuestion")
+            if (intent == "AskHomework" || intent == "AskEnglishQuestion" || intent == "AskLanguageQuestion")
             {
                 bool isExempt = senderUser.IsAdmin || group.OwnerId == senderUser.Id;
                 if (!isExempt)
@@ -2410,7 +2657,8 @@ public class TelegramBotAppService : ITelegramBotAppService
                         activeAssignment.Items.OrderBy(i => i.OrderIndex).ToList(),
                         rawContent,
                         senderUser.FullName,
-                        group.Title);
+                        group.Title,
+                        targetLanguage);
 
                     var hwDeepLink = $"https://t.me/{botUsername}?start=hw_{activeAssignment.Id}";
                     var replyKb = new InlineKeyboardMarkup(new[]
@@ -2659,7 +2907,8 @@ public class TelegramBotAppService : ITelegramBotAppService
                     studentPrompt,
                     group.Title,
                     contextSb.ToString(),
-                    senderUser.FullName);
+                    senderUser.FullName,
+                    targetLanguage);
 
                 var fullText = aiResponse;
                 try
