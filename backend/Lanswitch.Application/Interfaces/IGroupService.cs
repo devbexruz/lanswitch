@@ -17,5 +17,6 @@ public interface IGroupService
     Task<List<StudentGroupDto>> GetStudentGroupsAsync(long studentId);
     Task<SyncMembersResultDto> SyncGroupMembersAsync(long groupId, long teacherId);
     Task<bool> DeleteGroupAsync(long groupId, long teacherId);
+    Task<bool> UpdateGroupLanguageAsync(long groupId, long teacherId, long languageId);
 }
 

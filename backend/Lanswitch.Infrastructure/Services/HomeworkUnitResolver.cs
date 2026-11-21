@@ -28,6 +28,13 @@ public static class HomeworkUnitResolver
 
         foreach (var item in items)
         {
+            // Agar o'qituvchining maxsus lug'atlar to'plami (CustomVocabularyCollection) tanlangan bo'lsa
+            if (item.TargetCustomCollectionId.HasValue && item.TargetCustomCollectionId.Value > 0)
+            {
+                item.ItemType = "Vocabulary";
+                continue;
+            }
+
             bool isVocab = string.Equals(item.ItemType, "Vocabulary", StringComparison.OrdinalIgnoreCase);
             var parsed = ParseBookAndUnit(item.Title + " " + item.Instructions);
             bool mentionsBook = !string.IsNullOrEmpty(parsed.bookHint) || !string.IsNullOrEmpty(item.BookHint);

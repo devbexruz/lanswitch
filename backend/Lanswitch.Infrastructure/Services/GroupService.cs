@@ -110,7 +110,8 @@ public class GroupService : IGroupService
                 IsSubscriptionExpired = isExpired,
                 IsGroupLimitExceeded = isLimitExceeded,
                 GroupLimit = maxLimit,
-                CurrentGroupCount = currentCount
+                CurrentGroupCount = currentCount,
+                LanguageId = g.LanguageId
             };
         }).ToList();
     }
@@ -331,7 +332,8 @@ public class GroupService : IGroupService
                 Id = gm.Group.Id,
                 TelegramChatId = gm.Group.TelegramChatId,
                 Title = gm.Group.Title,
-                IsTeacherSubscriptionExpired = isExpired
+                IsTeacherSubscriptionExpired = isExpired,
+                LanguageId = gm.Group.LanguageId
             };
         }).ToList();
     }
@@ -526,6 +528,26 @@ public class GroupService : IGroupService
         }
         catch { }
 
+        return true;
+    }
+
+    public async Task<bool> UpdateGroupLanguageAsync(long groupId, long teacherId, long languageId)
+    {
+        var group = await _db.TelegramGroups
+            .Include(g => g.Admins)
+            .FirstOrDefaultAsync(g => g.Id == groupId && g.IsActive);
+
+        if (group == null) return false;
+
+        var caller = await _db.Users.FindAsync(teacherId);
+        bool canManage = caller?.IsAdmin == true || group.OwnerId == teacherId || group.Admins.Any(a => a.UserId == teacherId && a.CanCreateHomework);
+        if (!canManage) return false;
+
+        // Valid languages: 2 (English), 3 (Russian)
+        if (languageId != 2 && languageId != 3) languageId = 2;
+
+        group.LanguageId = languageId;
+        await _db.SaveChangesAsync();
         return true;
     }
 }

@@ -184,7 +184,24 @@ public class GroupsController : ControllerBase
         var count = await _archiveDb.CleanupArchivesOlderThanDaysAsync(olderThanDays);
         return Ok(new { deletedCount = count, message = $"{olderThanDays} kundan eski bo'lgan {count} ta arxiv yozuvi tozalandi." });
     }
+
+    /// <summary>
+    /// Guruh tilini o'zgartirish (2: English, 3: Russian)
+    /// </summary>
+    [HttpPut("{id}/language")]
+    public async Task<IActionResult> UpdateGroupLanguage(long id, [FromBody] UpdateGroupLanguageRequest req, [FromQuery] long? teacherId = null)
+    {
+        var tId = teacherId ?? GetUserId();
+        if (tId == 0) return Unauthorized(new { message = "User ID not identified" });
+
+        var ok = await _groupService.UpdateGroupLanguageAsync(id, tId, req.LanguageId);
+        if (!ok) return BadRequest(new { message = "Guruh tilini yangilab bo'lmadi yoki sizda huquq yo'q." });
+
+        return Ok(new { success = true, groupId = id, languageId = req.LanguageId });
+    }
 }
+
+public record UpdateGroupLanguageRequest(long LanguageId);
 
 public class ManageAdminRequest
 {

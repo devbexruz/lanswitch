@@ -24,15 +24,18 @@ public class WordController : ControllerBase
     }
 
     [HttpGet("translate")]
-    public async Task<IActionResult> TranslateWord([FromQuery] string text)
+    public async Task<IActionResult> TranslateWord([FromQuery] string text, [FromQuery] long? languageId = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return BadRequest(new { message = "So'z kiritilmagan" });
         
         var wordText = text.Trim().ToLower();
+        bool isCyrillic = System.Text.RegularExpressions.Regex.IsMatch(wordText, @"\p{IsCyrillic}");
+        long resolvedLanguageId = languageId ?? (isCyrillic ? 3 : 2);
+        string sourceLang = resolvedLanguageId == 3 ? "ru" : "en";
 
         // 1. Bazadan qidirish
         var allWords = await _wordRepo.GetAllAsync();
-        var existingWord = allWords.FirstOrDefault(w => w.Text.ToLower() == wordText);
+        var existingWord = allWords.FirstOrDefault(w => w.Text.ToLower() == wordText && (languageId == null || w.LanguageId == resolvedLanguageId));
         
         if (existingWord != null)
         {
@@ -45,14 +48,13 @@ public class WordController : ControllerBase
         }
 
         // 2. Agar bazada yo'q bo'lsa yoki tarjimasi bo'lmasa, AI dan so'rash
-        var aiTranslation = await _geminiService.TranslateWordAsync(wordText);
+        var aiTranslation = await _geminiService.TranslateWordAsync(wordText, sourceLang);
 
-        
         // 3. Bazaga saqlash
         long wordId = 0;
         if (existingWord == null)
         {
-            var newWord = new Word { Text = wordText, LanguageId = 2 /* English */ };
+            var newWord = new Word { Text = wordText, LanguageId = resolvedLanguageId };
             await _wordRepo.AddAsync(newWord);
             wordId = newWord.Id;
         }

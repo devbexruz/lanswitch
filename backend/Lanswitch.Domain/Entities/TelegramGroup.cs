@@ -8,6 +8,10 @@ public class TelegramGroup : BaseEntity
     public long OwnerId { get; set; }
     public string Title { get; set; } = null!;
     public bool IsActive { get; set; } = true;
+    public long LanguageId { get; set; } = 2; // 2: English, 3: Russian
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public virtual Language? Language { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public virtual User Owner { get; set; } = null!;

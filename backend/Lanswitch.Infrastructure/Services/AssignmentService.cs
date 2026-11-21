@@ -91,7 +91,9 @@ public class AssignmentService : IAssignmentService
             ItemType = i.ItemType,
             Title = i.Title,
             Instructions = i.Instructions,
-            TargetUnitId = i.TargetUnitId
+            TargetUnitId = i.TargetUnitId,
+            TargetCustomCollectionId = i.TargetCustomCollectionId,
+            IsReminderOnly = i.IsReminderOnly
         }).ToList();
 
         await HomeworkUnitResolver.ResolveAndValidateUnitsAsync(_db, aiItems);
@@ -105,7 +107,9 @@ public class AssignmentService : IAssignmentService
                 ItemType = resItem.ItemType,
                 Title = resItem.Title,
                 Instructions = resItem.Instructions,
-                TargetUnitId = resItem.TargetUnitId
+                TargetUnitId = resItem.TargetUnitId,
+                TargetCustomCollectionId = resItem.TargetCustomCollectionId,
+                IsReminderOnly = resItem.IsReminderOnly
             });
         }
 
@@ -150,7 +154,7 @@ public class AssignmentService : IAssignmentService
         {
             string icon = it.ItemType switch
             {
-                "Vocabulary" => "📖 Lug'at",
+                "Vocabulary" => it.IsReminderOnly ? "📖 Lug'at (Eslatma)" : "📖 Lug'at",
                 "MediaSubmission" => "🎙️ Audio/Video",
                 _ => "📌 Eslatma"
             };
@@ -281,6 +285,7 @@ public class AssignmentService : IAssignmentService
         var query = _db.Assignments
             .Include(a => a.Group)
             .Include(a => a.Items).ThenInclude(i => i.TargetUnit).ThenInclude(u => u!.Part).ThenInclude(p => p.Book)
+            .Include(a => a.Items).ThenInclude(i => i.TargetCustomCollection).ThenInclude(c => c!.Words)
             .Include(a => a.Items).ThenInclude(i => i.Submissions.Where(s => s.StudentId == studentId)).ThenInclude(s => s.Attachments)
             .Where(a => a.GroupId == groupId && a.Status == "Published" && a.Deadline > now);
 
@@ -304,6 +309,19 @@ public class AssignmentService : IAssignmentService
                     TargetUnitId = item.TargetUnitId,
                     TargetUnitTitle = item.TargetUnit?.Title,
                     BookTitle = item.TargetUnit?.Part?.Book?.Title,
+                    TargetCustomCollectionId = item.TargetCustomCollectionId,
+                    TargetCustomCollectionTitle = item.TargetCustomCollection?.Title,
+                    IsReminderOnly = item.IsReminderOnly,
+                    CustomWords = item.TargetCustomCollection?.Words.OrderBy(w => w.Id).Select(w => new CustomVocabularyWordDto
+                    {
+                        Id = w.Id,
+                        CollectionId = w.CollectionId,
+                        Word = w.Word,
+                        TranslationUz = w.TranslationUz,
+                        Ipa = w.Ipa,
+                        PartOfSpeech = w.PartOfSpeech,
+                        ExampleSentence = w.ExampleSentence
+                    }).ToList() ?? new(),
                     SubmissionId = mySub?.Id,
                     MySubmissionStatus = mySub?.Status,
                     MySubmissionComment = mySub?.Comment,
@@ -796,7 +814,8 @@ public class AssignmentService : IAssignmentService
         var assignment = await _db.Assignments
             .Include(a => a.Group).ThenInclude(g => g.Admins)
             .Include(a => a.Group).ThenInclude(g => g.Members).ThenInclude(m => m.Student)
-            .Include(a => a.Items)
+            .Include(a => a.Items).ThenInclude(i => i.TargetUnit).ThenInclude(u => u!.Part).ThenInclude(p => p.Book)
+            .Include(a => a.Items).ThenInclude(i => i.TargetCustomCollection).ThenInclude(c => c!.Words)
             .Include(a => a.Submissions).ThenInclude(s => s.Student)
             .Include(a => a.Submissions).ThenInclude(s => s.Attachments)
             .FirstOrDefaultAsync(a => a.Id == assignmentId);
@@ -857,6 +876,9 @@ public class AssignmentService : IAssignmentService
                     Title = item.Title,
                     Instructions = item.Instructions,
                     TargetUnitId = item.TargetUnitId,
+                    TargetCustomCollectionId = item.TargetCustomCollectionId,
+                    TargetCustomCollectionTitle = item.TargetCustomCollection?.Title,
+                    IsReminderOnly = item.IsReminderOnly,
                     SubmissionId = sub?.Id,
                     MySubmissionStatus = sub?.Status,
                     MySubmissionComment = sub?.Comment,
@@ -975,7 +997,13 @@ public class AssignmentService : IAssignmentService
                 Title = i.Title,
                 ItemType = i.ItemType,
                 Instructions = i.Instructions,
-                OrderIndex = i.OrderIndex
+                OrderIndex = i.OrderIndex,
+                TargetUnitId = i.TargetUnitId,
+                TargetUnitTitle = i.TargetUnit?.Title,
+                BookTitle = i.TargetUnit?.Part?.Book?.Title,
+                TargetCustomCollectionId = i.TargetCustomCollectionId,
+                TargetCustomCollectionTitle = i.TargetCustomCollection?.Title,
+                IsReminderOnly = i.IsReminderOnly
             }).ToList()
         };
     }
@@ -1121,7 +1149,8 @@ public class AssignmentService : IAssignmentService
     public async Task<List<StudentTimelineAssignmentDto>> GetStudentTimelineHistoryAsync(long groupId, long studentId)
     {
         var assignments = await _db.Assignments
-            .Include(a => a.Items)
+            .Include(a => a.Items).ThenInclude(i => i.TargetUnit).ThenInclude(u => u!.Part).ThenInclude(p => p.Book)
+            .Include(a => a.Items).ThenInclude(i => i.TargetCustomCollection)
             .Include(a => a.Submissions.Where(s => s.StudentId == studentId)).ThenInclude(s => s.Attachments)
             .Where(a => a.GroupId == groupId)
             .OrderByDescending(a => a.CreatedAt)
@@ -1142,6 +1171,12 @@ public class AssignmentService : IAssignmentService
                     ItemType = item.ItemType,
                     Title = item.Title,
                     Instructions = item.Instructions,
+                    TargetUnitId = item.TargetUnitId,
+                    TargetUnitTitle = item.TargetUnit?.Title,
+                    BookTitle = item.TargetUnit?.Part?.Book?.Title,
+                    TargetCustomCollectionId = item.TargetCustomCollectionId,
+                    TargetCustomCollectionTitle = item.TargetCustomCollection?.Title,
+                    IsReminderOnly = item.IsReminderOnly,
                     SubmissionId = mySub?.Id,
                     MySubmissionStatus = mySub?.Status,
                     MySubmissionComment = mySub?.Comment,

@@ -92,29 +92,69 @@ public class SubtitleController : ControllerBase
         // If already analyzed, just return it
         if (subtitle.Gaps.Any())
         {
-            return Ok(subtitle); // will be serialized via IgnoreCycles
+            return Ok(new {
+                subtitle.Id,
+                subtitle.MediaId,
+                subtitle.EpisodeId,
+                subtitle.Index,
+                subtitle.StartTime,
+                subtitle.EndTime,
+                subtitle.Text,
+                subtitle.CreatedAt,
+                Gaps = subtitle.Gaps.Select(g => new {
+                    g.Id,
+                    g.Text,
+                    g.Index,
+                    g.AiAnalysis
+                }),
+                Words = subtitle.SubtitleWords.Select(sw => new {
+                    sw.Word?.Id,
+                    sw.Word?.Text,
+                    sw.Word?.LanguageId,
+                    Translation = sw.Word?.Translates.FirstOrDefault()?.TranslateText
+                })
+            });
         }
 
-        var analysis = await _geminiService.AnalyzeGrammarAsync(subtitle.Text);
+        // Pass structured JSON array so Gemini knows the subtitle ID and sentence context
+        var singleSubJson = System.Text.Json.JsonSerializer.Serialize(new[] {
+            new { id = subtitle.Id, text = subtitle.Text }
+        });
+
+        // Determine target language from media or episode
+        string langTitle = "Ingliz";
+        if (subtitle.MediaId > 0)
+        {
+            var media = await _context.Medias.Include(m => m.Language).FirstOrDefaultAsync(m => m.Id == subtitle.MediaId);
+            langTitle = media?.Language?.Title ?? "Ingliz";
+        }
+        else if (subtitle.EpisodeId.HasValue && subtitle.EpisodeId.Value > 0)
+        {
+            var ep = await _context.Episodes.Include(e => e.Media).ThenInclude(m => m!.Language).FirstOrDefaultAsync(e => e.Id == subtitle.EpisodeId.Value);
+            langTitle = ep?.Media?.Language?.Title ?? "Ingliz";
+        }
+
+        var analysis = await _geminiService.AnalyzeGrammarAsync(singleSubJson, langTitle);
 
         if (analysis != null && analysis.Any())
         {
             int sentenceIndex = 0;
             foreach (var sentence in analysis)
             {
-                if (!string.IsNullOrEmpty(sentence.SentenceText))
-                {
-                    var gap = new Gap
-                    {
-                        SubtitleId = subtitle.Id,
-                        Text = sentence.SentenceText,
-                        AiAnalysis = sentence.AiAnalysis,
-                        Index = sentenceIndex++,
-                        AiGrammarContextIds = sentence.GrammarContextIds
-                    };
+                var sentenceText = !string.IsNullOrWhiteSpace(sentence.SentenceText) 
+                    ? sentence.SentenceText 
+                    : subtitle.Text;
 
-                    _context.Gaps.Add(gap);
-                }
+                var gap = new Gap
+                {
+                    SubtitleId = subtitle.Id,
+                    Text = sentenceText,
+                    AiAnalysis = sentence.AiAnalysis ?? "Ushbu ibora grammatikasi tahlili tayyorlandi.",
+                    Index = sentenceIndex++,
+                    AiGrammarContextIds = sentence.GrammarContextIds ?? new List<long>()
+                };
+
+                _context.Gaps.Add(gap);
             }
 
             await _context.SaveChangesAsync();

@@ -48,6 +48,8 @@ public class AppDbContext : DbContext
     public DbSet<BookPart> BookParts { get; set; }
     public DbSet<BookUnit> BookUnits { get; set; }
     public DbSet<BookWord> BookWords { get; set; }
+    public DbSet<CustomVocabularyCollection> CustomVocabularyCollections { get; set; }
+    public DbSet<CustomVocabularyWord> CustomVocabularyWords { get; set; }
 
     // Obunalar va Tariflar (Subscriptions & Plans)
     public DbSet<UserSubscription> UserSubscriptions { get; set; }
@@ -214,6 +216,27 @@ public class AppDbContext : DbContext
             entity.HasOne(g => g.Group)
                 .WithMany()
                 .HasForeignKey(g => g.GroupId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        modelBuilder.Entity<CustomVocabularyCollection>(entity =>
+        {
+            entity.HasOne(c => c.Teacher)
+                .WithMany()
+                .HasForeignKey(c => c.TeacherId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(c => c.TargetGroup)
+                .WithMany()
+                .HasForeignKey(c => c.TargetGroupId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        modelBuilder.Entity<CustomVocabularyWord>(entity =>
+        {
+            entity.HasOne(w => w.Collection)
+                .WithMany(c => c.Words)
+                .HasForeignKey(w => w.CollectionId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

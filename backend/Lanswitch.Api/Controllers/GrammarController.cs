@@ -21,10 +21,21 @@ public class GrammarController : ControllerBase
 
     [HttpGet]
     [Microsoft.AspNetCore.Authorization.AllowAnonymous]
-    public async Task<IActionResult> GetAllGrammars()
+    public async Task<IActionResult> GetAllGrammars([FromQuery] long? languageId = null)
     {
         var grammars = await _grammarRepository.GetAllAsync();
-        return Ok(grammars.ToList());
+        if (languageId.HasValue)
+        {
+            if (languageId.Value == 3)
+            {
+                grammars = grammars.Where(g => g.LanguageId == 3);
+            }
+            else
+            {
+                grammars = grammars.Where(g => g.LanguageId == 2 || g.LanguageId == 1);
+            }
+        }
+        return Ok(grammars.OrderBy(g => g.Id).ToList());
     }
 
     [HttpGet("{id}")]

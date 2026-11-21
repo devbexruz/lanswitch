@@ -48,6 +48,14 @@ public class AuthController : ControllerBase
         public string? Role { get; set; }
     }
 
+    private IActionResult BlockedResult(User user) => StatusCode(403, new
+    {
+        code = "USER_BLOCKED",
+        message = "Hisobingiz administrator tomonidan bloklangan.",
+        reason = user.BlockReason,
+        blockedAt = user.BlockedAt
+    });
+
     [HttpPost("telegram-auto-login")]
     public async Task<IActionResult> TelegramAutoLogin([FromBody] TelegramAutoLoginRequest req)
     {
@@ -115,6 +123,8 @@ public class AuthController : ControllerBase
             }
         }
 
+        if (user.IsBlocked && !user.IsAdmin) return BlockedResult(user);
+
         var refreshToken = _authService.GenerateRefreshToken();
         var refreshTokenHash = _authService.HashRefreshToken(refreshToken);
 
@@ -177,6 +187,8 @@ public class AuthController : ControllerBase
         {
             return Unauthorized(new { message = "Yaroqsiz yoki muddati o'tgan token" });
         }
+
+        if (user.IsBlocked && !user.IsAdmin) return BlockedResult(user);
 
         // Tokenni yaroqsiz holatga keltiramiz (bir martalik)
         user.LoginToken = null;
@@ -244,6 +256,7 @@ public class AuthController : ControllerBase
         // Yangi tokenlarni yaratamiz
         var user = await _userRepository.GetByIdAsync(session.UserId);
         if (user == null) return Unauthorized();
+        if (user.IsBlocked && !user.IsAdmin) return BlockedResult(user);
 
         var newAccessToken = _authService.GenerateJwtToken(user);
         var newRefreshToken = _authService.GenerateRefreshToken();
