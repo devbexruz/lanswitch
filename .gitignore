@@ -1,7 +1,45 @@
-**/bin
-**/obj
-*.pem
-publish_release/
-cloudflared.log
+# Build & Output
+**/bin/
+**/obj/
 backend/publish/
+publish_release/
+dist/
+dist-ssr/
+node_modules/
+
+# Configuration & Secrets (Tokens, Passwords, Keys)
+**/appsettings.json
+**/appsettings.*.json
+!**/appsettings.template.json
+*.env
+*.env.*
+*.env.local
+*.local
+*.pem
+*.key
+*.cert
+*.crt
+*.pfx
+
+# Logs & Diagnostics
+*.log
+*.log.*
+cloudflared.log
+
+# Temporary, Backups & Scratch Files
+scratch/
 tools/
+*.rar
+*.zip
+*.7z
+*.tar.gz
+
+# IDE & OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln.docstates
