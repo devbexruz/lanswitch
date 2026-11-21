@@ -3,23 +3,34 @@ import { api, openTelegramBotChat } from '../utils/api';
 import { autoFullscreenOnDesktop, toggleAppFullscreen, showTelegramBackButton, hideTelegramBackButton } from '../utils/telegram';
 import type { 
   StudentGroup, AssignmentDetail, AssignmentItemDetail, 
-  BookWord, QuizQuestion, Book, BookPart, BookUnit 
+  BookWord, QuizQuestion, Book, BookPart, BookUnit,
+  CustomVocabularyCollection 
 } from '../utils/api';
 import { 
   BookOpen, CheckCircle2, XCircle, AlertTriangle, 
   Send, ChevronLeft, ChevronRight, Volume2, Sparkles, 
-  Clock, Trophy, X, Check, RefreshCw, Film, Library, Play, Search, ArrowLeft,
-  Trash2, ExternalLink, ChevronDown, Users, Maximize2, Minimize2, GraduationCap
+  Clock, Trophy, X, Check, RefreshCw, Film, Library, ArrowLeft,
+  Trash2, ExternalLink, ChevronDown, Users, Maximize2, Minimize2, GraduationCap, HelpCircle
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { useLanguage } from '../context/LanguageContext';
 import { useNavigate } from 'react-router-dom';
 import ProfileDropdown from '../components/ProfileDropdown';
 import BottomNav from '../components/BottomNav';
 import SubscriptionPlansModal from '../components/SubscriptionPlansModal';
+import MoviesSection from '../components/MoviesSection';
 
 export default function StudentMiniAppPage() {
-  const { user: authUser, hasSubscription, checkSubscription, setRole, canClaimBonus, bonusAmount, minAmount } = useAuth();
+  const { user: authUser, isAuthenticated, isAuthLoading, checkSubscription, setRole, canClaimBonus, bonusAmount } = useAuth();
+  const { learningLanguage, setLearningLanguage } = useLanguage();
   const navigate = useNavigate();
+
+  // Foydalanuvchi tizimga kirmagan bo'lsa, birdan asosiy sahifaga yo'naltirish
+  useEffect(() => {
+    if (!isAuthLoading && (!isAuthenticated || !authUser)) {
+      navigate('/', { replace: true });
+    }
+  }, [isAuthLoading, isAuthenticated, authUser, navigate]);
 
   // Navigation: 3 Core Panels
   const [mainTab, setMainTab] = useState<'homework' | 'movies' | 'vocabulary'>(() => {
@@ -83,6 +94,19 @@ export default function StudentMiniAppPage() {
   const [movies, setMovies] = useState<any[]>([]);
   const [movieSearch, setMovieSearch] = useState('');
   const [selectedMovieLevel, setSelectedMovieLevel] = useState<string>('All');
+  const [selectedMovieCategory, setSelectedMovieCategory] = useState<number | 'all'>('all');
+  const [selectedMovieType, setSelectedMovieType] = useState<'all' | 'film' | 'serial'>('all');
+  const [movieLangFilter, setMovieLangFilter] = useState<'all' | 'en' | 'ru'>(() => {
+    try {
+      const saved = localStorage.getItem('lanswitch_movie_lang_filter');
+      if (saved === 'all' || saved === 'en' || saved === 'ru') return saved;
+      const appLang = localStorage.getItem('lanswitch_learning_lang');
+      if (appLang === 'ru') return 'ru';
+    } catch {}
+    return 'all';
+  });
+  const [movieCategories, setMovieCategories] = useState<any[]>([]);
+  const [continueWatching, setContinueWatching] = useState<any[]>([]);
   const [isLoadingMovies, setIsLoadingMovies] = useState(false);
   const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState(() => {
     try {
@@ -93,6 +117,22 @@ export default function StudentMiniAppPage() {
     }
   });
 
+  const getCategoryIcon = (name: string): string => {
+    const n = name.toLowerCase();
+    if (n.includes('roman')) return '💕';
+    if (n.includes('komed')) return '😂';
+    if (n.includes('janga') || n.includes('action')) return '💥';
+    if (n.includes('fanta') || n.includes('sci-fi')) return '🚀';
+    if (n.includes('dahsh') || n.includes('horror')) return '👻';
+    if (n.includes('trill')) return '⚡️';
+    if (n.includes('detek') || n.includes('myster')) return '🔍';
+    if (n.includes('drama')) return '🎭';
+    if (n.includes('mult') || n.includes('anim')) return '🎨';
+    return '🎬';
+  };
+
+  // Obuna oynasi faqat foydalanuvchi o'zi bosgandagina ochiladi (majburiy reklama popup qilinmaydi)
+
   // Vocabulary Hierarchy State (Book -> BookPart -> PartUnit -> UnitWord)
   const [vocabStep, setVocabStep] = useState<'books' | 'parts' | 'units'>('books');
   const [books, setBooks] = useState<Book[]>([]);
@@ -101,6 +141,9 @@ export default function StudentMiniAppPage() {
   const [selectedPart, setSelectedPart] = useState<BookPart | null>(null);
   const [units, setUnits] = useState<BookUnit[]>([]);
   const [isLoadingVocab, setIsLoadingVocab] = useState(false);
+  const [vocabSection, setVocabSection] = useState<'books' | 'teacher_collections'>('books');
+  const [teacherCollections, setTeacherCollections] = useState<CustomVocabularyCollection[]>([]);
+  const [isLoadingTeacherCollections, setIsLoadingTeacherCollections] = useState(false);
 
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -111,12 +154,16 @@ export default function StudentMiniAppPage() {
     const isMobile = ['android', 'ios'].includes(platform) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
 
     const updateFsState = () => {
+      let fs = false;
       if (isMobile) {
-        setIsFullscreen(Boolean(tg?.isFullscreen));
+        fs = Boolean(tg?.isFullscreen);
       } else {
-        const isDomFs = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
-        setIsFullscreen(isDomFs);
+        fs = Boolean(document.fullscreenElement || (document as any).webkitFullscreenElement);
       }
+      setIsFullscreen(fs);
+      document.documentElement.classList.toggle('is-fullscreen', fs);
+      document.documentElement.classList.toggle('is-tma-fullscreen', fs);
+      window.dispatchEvent(new Event('resize'));
     };
 
     if (tg) {
@@ -212,8 +259,10 @@ export default function StudentMiniAppPage() {
     localStorage.setItem('lanswitch_student_main_tab', mainTab);
     if (mainTab === 'movies') {
       loadMovies();
+      fetchContinueWatching();
     } else if (mainTab === 'vocabulary') {
       loadBooks();
+      loadTeacherCollections();
     }
   }, [mainTab]);
 
@@ -300,6 +349,11 @@ export default function StudentMiniAppPage() {
       setShowOnboardingModal(false);
       setSelectedGroup(activeGroup);
       localStorage.setItem('lanswitch_student_selected_group_id', activeGroup.id.toString());
+      if (activeGroup.languageId === 3) {
+        setLearningLanguage('ru');
+      } else {
+        setLearningLanguage('en');
+      }
       await loadAssignments(activeGroup.id, 'All', currentStudentId);
     } else {
       setShowOnboardingModal(false);
@@ -345,6 +399,11 @@ export default function StudentMiniAppPage() {
     setSelectedGroup(g);
     localStorage.setItem('lanswitch_student_selected_group_id', g.id.toString());
     setShowGroupDrawer(false);
+    if (g.languageId === 3) {
+      setLearningLanguage('ru');
+    } else {
+      setLearningLanguage('en');
+    }
     await loadAssignments(g.id, 'All', studentId);
   };
 
@@ -353,7 +412,7 @@ export default function StudentMiniAppPage() {
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
       const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = 'en-US';
+      utterance.lang = learningLanguage === 'ru' ? 'ru-RU' : 'en-US';
       utterance.rate = 0.9;
       window.speechSynthesis.speak(utterance);
     }
@@ -372,7 +431,27 @@ export default function StudentMiniAppPage() {
     setQuizIdx(0);
     setSelectedOption(null);
 
-    if (item.targetUnitId) {
+    if (item.targetCustomCollectionId) {
+      setCurrentVocabTitle(item.targetCustomCollectionTitle || item.title);
+      setCurrentVocabSubTitle("Ustozim lug'atlar to'plami");
+      let customWords = item.customWords;
+      if (!customWords || customWords.length === 0) {
+        const fullCol = await api.getCustomCollectionById(item.targetCustomCollectionId);
+        customWords = fullCol?.words || [];
+      }
+      const bWords: BookWord[] = (customWords || []).map(w => ({
+        id: w.id,
+        unitId: 0,
+        word: w.word,
+        translationUz: w.translationUz,
+        ipa: w.ipa,
+        partOfSpeech: w.partOfSpeech,
+        exampleSentence: w.exampleSentence
+      }));
+      setWords(bWords);
+      const questions = await api.generateCustomCollectionQuiz(item.targetCustomCollectionId);
+      setQuizQuestions(questions);
+    } else if (item.targetUnitId) {
       const unitWords = await api.getUnitWords(item.targetUnitId);
       setWords(unitWords);
       const questions = await api.generateQuiz(item.targetUnitId);
@@ -463,6 +542,56 @@ export default function StudentMiniAppPage() {
     setVocabModalOpen(true);
   };
 
+  const loadTeacherCollections = async () => {
+    setIsLoadingTeacherCollections(true);
+    try {
+      const list = await api.getCustomCollections({
+        studentId: authUser?.id,
+        groupId: selectedGroup?.id
+      });
+      setTeacherCollections(list);
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsLoadingTeacherCollections(false);
+    }
+  };
+
+  const openVocabModalForCustomCollection = async (col: CustomVocabularyCollection, initialMode: 'flashcards' | 'quiz') => {
+    setCurrentVocabItemId(null);
+    setCurrentVocabTitle(col.title);
+    setCurrentVocabSubTitle("Ustozim lug'atlar to'plami");
+    setVocabMode(initialMode);
+    setCurrentWordIdx(0);
+    setIsFlipped(false);
+    setQuizFinished(false);
+    setQuizScore(0);
+    setQuizIdx(0);
+    setSelectedOption(null);
+
+    let fullCol = col;
+    if (!fullCol.words || fullCol.words.length === 0) {
+      const f = await api.getCustomCollectionById(col.id);
+      if (f) fullCol = f;
+    }
+
+    const bWords: BookWord[] = (fullCol.words || []).map(w => ({
+      id: w.id,
+      unitId: 0,
+      word: w.word,
+      ipa: w.ipa,
+      translationUz: w.translationUz,
+      partOfSpeech: w.partOfSpeech,
+      exampleSentence: w.exampleSentence
+    }));
+    setWords(bWords);
+
+    const questions = await api.generateCustomCollectionQuiz(col.id);
+    setQuizQuestions(questions);
+
+    setVocabModalOpen(true);
+  };
+
   const handleQuizAnswer = (optionIdx: number, isCorrect: boolean) => {
     if (selectedOption !== null) return;
     setSelectedOption(optionIdx);
@@ -541,12 +670,67 @@ export default function StudentMiniAppPage() {
     }
   };
 
-  // Load Movies
+  // Load Movies & Categories
   const loadMovies = async () => {
     setIsLoadingMovies(true);
-    const data = await api.getMovies();
-    setMovies(data);
-    setIsLoadingMovies(false);
+    try {
+      const [data, cats] = await Promise.all([
+        api.getMovies(),
+        fetch('/api/media/categories').then(r => r.ok ? r.json() : []).catch(() => [])
+      ]);
+      setMovies(data);
+      setMovieCategories(cats);
+    } catch (err) {
+      console.error("Error loading movies or categories", err);
+    } finally {
+      setIsLoadingMovies(false);
+    }
+  };
+
+  const fetchContinueWatching = async () => {
+    const targetUserId = authUser?.id || studentId;
+    if (!targetUserId) return;
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const res = await fetch(`/api/watchhistory/continue-watching/${targetUserId}`, {
+        headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setContinueWatching(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      console.error("Error fetching continue watching", err);
+    }
+  };
+
+  const handleRemoveHistory = async (e: React.MouseEvent, id: number) => {
+    e.stopPropagation();
+    try {
+      const res = await fetch(`/api/watchhistory/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setContinueWatching(prev => prev.filter(item => item.id !== id));
+      }
+    } catch (err) {
+      console.error("Error removing watch history", err);
+    }
+  };
+
+  const handleResumeWatching = (item: any, fromBeginning: boolean = false) => {
+    let url = `/player/${item.mediaId}`;
+    const params = new URLSearchParams();
+    if (item.episodeId) {
+      params.set('episodeId', String(item.episodeId));
+    }
+    const targetTime = fromBeginning ? 0 : (item.currentTimeSeconds || 0);
+    if (targetTime > 0) {
+      params.set('time', String(targetTime));
+    }
+    const query = params.toString();
+    if (query) {
+      url += `?${query}`;
+    }
+    navigate(url);
   };
 
   // Load Books Hierarchy
@@ -579,7 +763,7 @@ export default function StudentMiniAppPage() {
   // Helper to determine if an assignment item requires student submission / quiz
   const isItemActionable = (it: AssignmentItemDetail) => {
     if (it.itemType === 'MediaSubmission') return true;
-    if (it.itemType === 'Vocabulary' && Boolean(it.targetUnitId && it.targetUnitId > 0)) return true;
+    if (it.itemType === 'Vocabulary' && !it.isReminderOnly && (Boolean(it.targetUnitId && it.targetUnitId > 0) || Boolean(it.targetCustomCollectionId && it.targetCustomCollectionId > 0))) return true;
     return false;
   };
 
@@ -643,13 +827,6 @@ export default function StudentMiniAppPage() {
     return list;
   }, [assignments]);
 
-  // Filtered movies
-  const filteredMovies = movies.filter(m => {
-    const matchesSearch = movieSearch.trim() === '' || m.title?.toLowerCase().includes(movieSearch.toLowerCase());
-    const matchesLevel = selectedMovieLevel === 'All' || m.level === selectedMovieLevel;
-    return matchesSearch && matchesLevel;
-  });
-
   const renderAssignmentItem = (item: AssignmentItemDetail, idx: number, _assignment: AssignmentDetail, isLast: boolean = false) => {
     const isCompleted = item.mySubmissionStatus === 1 || item.mySubmissionStatus === 2;
     const isPenalty = item.mySubmissionStatus === 0;
@@ -695,7 +872,7 @@ export default function StudentMiniAppPage() {
               flexShrink: 0
             }}>
               {item.itemType === 'TextReminder' && '📌 Eslatma'}
-              {item.itemType === 'Vocabulary' && (item.targetUnitId && item.targetUnitId > 0 ? '📚 Lug\'at' : '📌 Eslatma')}
+              {item.itemType === 'Vocabulary' && (item.isReminderOnly ? '📌 So\'z yodlash eslatmasi' : '📚 Lug\'at')}
               {item.itemType === 'MediaSubmission' && '🎬 Media'}
             </span>
 
@@ -805,15 +982,66 @@ export default function StudentMiniAppPage() {
         )}
 
         {/* Action Buttons */}
-        {item.itemType === 'Vocabulary' && Boolean(item.targetUnitId && item.targetUnitId > 0) && (
+        {item.itemType === 'Vocabulary' && !item.isReminderOnly && (Boolean(item.targetUnitId && item.targetUnitId > 0) || Boolean(item.targetCustomCollectionId && item.targetCustomCollectionId > 0)) && (
           <button
             onClick={() => openVocabModal(item)}
             className="btn-big-blue"
             style={{ width: '100%', minHeight: '52px', fontSize: '15px', marginTop: '4px' }}
           >
             <BookOpen size={20} />
-            <span>SO'ZLARNI YODLASH</span>
+            <span>SO'ZLARNI YODLASH VA TEST</span>
           </button>
+        )}
+
+        {/* Reminder-only Vocabulary */}
+        {item.itemType === 'Vocabulary' && item.isReminderOnly && (
+          <div style={{
+            background: '#FFFBEB',
+            border: '1.5px solid #FDE68A',
+            borderRadius: '14px',
+            padding: '14px',
+            marginTop: '6px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '10px'
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#92400E', fontWeight: 800, fontSize: '13px' }}>
+              <span>📌 Eslatma: Quyidagi belgilangan so'zlarni yodlang (Test topshirish shart emas)</span>
+            </div>
+
+            {item.customWords && item.customWords.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                {item.customWords.map((cw, cwIdx) => (
+                  <div key={cw.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '7px 10px', background: '#fff', borderRadius: '8px', border: '1px solid #FEF3C7', fontSize: '13px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <span style={{ fontWeight: 800, color: 'var(--text-navy)' }}>{cwIdx + 1}. {cw.word}</span>
+                      {cw.ipa && <span style={{ color: 'var(--primary-blue)', fontSize: '11px', fontFamily: 'monospace' }}>{cw.ipa}</span>}
+                    </div>
+                    <div style={{ fontWeight: 700, color: '#166534' }}>
+                      {cw.translationUz}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {!item.mySubmittedAt && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await api.submitQuizResult(item.id, 1, 1);
+                  if (selectedGroup?.id) {
+                    await loadAssignments(selectedGroup.id, 'All', studentId);
+                  }
+                }}
+                className="btn-big-white"
+                style={{ width: '100%', minHeight: '38px', fontSize: '13px', color: '#166534', borderColor: '#86EFAC', background: '#F0FDF4', fontWeight: 800 }}
+              >
+                <CheckCircle2 size={16} />
+                <span>✅ So'zlarni yodlab chiqdim</span>
+              </button>
+            )}
+          </div>
         )}
 
         {item.itemType === 'MediaSubmission' && (
@@ -1183,6 +1411,7 @@ export default function StudentMiniAppPage() {
         {mainTab === 'homework' ? (
           <button
             onClick={() => setShowGroupDrawer(true)}
+            className="topbar-group-btn"
             title={selectedGroup ? selectedGroup.title : 'Guruhni tanlang'}
             style={{
               background: 'rgba(255, 255, 255, 0.18)',
@@ -1192,48 +1421,62 @@ export default function StudentMiniAppPage() {
               padding: '6px 12px 6px 8px',
               display: 'inline-flex',
               alignItems: 'center',
-              gap: '8px',
+              gap: '10px',
               cursor: 'pointer',
               boxShadow: '0 2px 6px rgba(0, 0, 0, 0.1)',
-              maxWidth: '220px',
-              minWidth: 0,
-              flexShrink: 1,
+              maxWidth: '320px',
+              minWidth: '140px',
+              flex: '1 1 auto',
               transition: 'all 0.2s ease',
               textAlign: 'left'
             }}
           >
             <div style={{
-              width: '32px',
-              height: '32px',
-              borderRadius: '10px',
-              background: '#FFFFFF',
-              color: 'var(--primary-blue)',
+              width: '36px',
+              height: '36px',
+              borderRadius: '12px',
+              background: 'linear-gradient(135deg, #FFFFFF 0%, #EFF6FF 100%)',
+              color: '#1D4ED8',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
               flexShrink: 0,
-              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.15)'
+              boxShadow: '0 2px 8px rgba(0, 0, 0, 0.18)',
+              position: 'relative',
+              border: '1.5px solid rgba(255, 255, 255, 0.8)'
             }}>
-              <Users size={16} strokeWidth={2.5} />
+              <Users size={18} strokeWidth={2.4} />
+              {selectedGroup && (
+                <span style={{
+                  position: 'absolute',
+                  bottom: '-3px',
+                  right: '-4px',
+                  fontSize: '11px',
+                  lineHeight: 1,
+                  filter: 'drop-shadow(0 1px 2px rgba(0,0,0,0.4))'
+                }}>
+                  {selectedGroup.languageId === 3 ? '🇷🇺' : '🇬🇧'}
+                </span>
+              )}
             </div>
             <div style={{ minWidth: 0, flex: 1, overflow: 'hidden' }}>
-              <div style={{ fontSize: '10px', fontWeight: 800, color: 'rgba(255, 255, 255, 0.85)', textTransform: 'uppercase', letterSpacing: '0.4px', lineHeight: 1 }}>
+              <div style={{ fontSize: '10px', fontWeight: 800, color: 'rgba(255, 255, 255, 0.85)', textTransform: 'uppercase', letterSpacing: '0.5px', lineHeight: 1 }}>
                 Guruh
               </div>
               <div style={{
-                fontSize: '13px',
+                fontSize: '13.5px',
                 fontWeight: 900,
                 color: '#FFFFFF',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 marginTop: '2px',
-                lineHeight: 1.2
+                lineHeight: 1.25
               }}>
                 {selectedGroup ? selectedGroup.title : (groups.length === 0 ? 'Mustaqil rejim' : 'Guruhni tanlang')}
               </div>
             </div>
-            <ChevronDown size={14} color="#FFFFFF" style={{ flexShrink: 0, opacity: 0.9 }} />
+            <ChevronDown size={15} color="#FFFFFF" style={{ flexShrink: 0, opacity: 0.9 }} />
           </button>
         ) : mainTab === 'movies' ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1248,8 +1491,33 @@ export default function StudentMiniAppPage() {
         )}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {/* Documentation & Help Button */}
+          <button
+            type="button"
+            onClick={() => navigate('/docs?role=student')}
+            title="Qo'llanma va Yordam (PDF yuklab olish)"
+            style={{
+              width: '38px',
+              height: '38px',
+              borderRadius: '50%',
+              background: 'rgba(255, 255, 255, 0.18)',
+              border: '1.5px solid rgba(255, 255, 255, 0.28)',
+              color: '#FFFFFF',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              cursor: 'pointer',
+              boxShadow: '0 2px 6px rgba(0, 0, 0, 0.1)',
+              transition: 'all 0.2s ease',
+              flexShrink: 0
+            }}
+          >
+            <HelpCircle size={18} />
+          </button>
+
           <button
             onClick={toggleFullscreen}
+            className="hide-on-small-mobile"
             title={isFullscreen ? "To'liq ekrandan chiqish" : "To'liq ekran (Full screen)"}
             style={{
               width: '38px',
@@ -1813,243 +2081,27 @@ export default function StudentMiniAppPage() {
       {/* 3. TAB CONTENT: KINOLAR (ENGLISH MOVIES)                 */}
       {/* ======================================================== */}
       {mainTab === 'movies' && (
-        <main style={{ padding: '16px 20px', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {/* Search Bar */}
-          <div style={{ position: 'relative' }}>
-            <Search size={18} style={{ position: 'absolute', left: '16px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              placeholder="Kino yoki serial qidirish..."
-              value={movieSearch}
-              onChange={e => setMovieSearch(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '12px 16px 12px 44px',
-                borderRadius: 'var(--radius-pill)',
-                border: '1.5px solid var(--sky-border)',
-                background: 'var(--pure-white)',
-                fontSize: '15px',
-                outline: 'none'
-              }}
-            />
-          </div>
-
-          {/* Level Filter Pills */}
-          <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '4px', scrollbarWidth: 'none' }}>
-            {['All', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'].map(lvl => (
-              <button
-                key={lvl}
-                onClick={() => setSelectedMovieLevel(lvl)}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 'var(--radius-pill)',
-                  border: selectedMovieLevel === lvl ? '2px solid var(--primary-blue)' : '1.5px solid var(--sky-border)',
-                  background: selectedMovieLevel === lvl ? 'var(--primary-blue)' : 'var(--pure-white)',
-                  color: selectedMovieLevel === lvl ? 'var(--pure-white)' : 'var(--text-navy)',
-                  fontWeight: 800,
-                  fontSize: '13px',
-                  cursor: 'pointer',
-                  flexShrink: 0
-                }}
-              >
-                {lvl === 'All' ? 'Barchasi' : lvl}
-              </button>
-            ))}
-          </div>
-
-          {/* Student Premium Info Banner (Only for non-premium users) */}
-          {!hasSubscription && (
-            <div style={{
-              background: canClaimBonus
-                ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.1) 0%, rgba(5, 150, 105, 0.16) 100%)'
-                : 'linear-gradient(135deg, rgba(239, 68, 68, 0.08) 0%, rgba(245, 158, 11, 0.14) 100%)',
-              border: canClaimBonus ? '1.5px solid rgba(16, 185, 129, 0.5)' : '1.5px solid rgba(245, 158, 11, 0.5)',
-              borderRadius: '16px',
-              padding: '14px 18px',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: '12px',
-              flexWrap: 'wrap'
-            }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: '220px', flex: 1 }}>
-                <span style={{ fontSize: '28px' }}>{canClaimBonus ? '🎁' : '⚠️'}</span>
-                <div>
-                  <div style={{ fontSize: '14px', fontWeight: 800, color: 'var(--text-navy)', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    {canClaimBonus ? (
-                      <>
-                        <span>Student Premium — {bonusAmount.toLocaleString('uz-UZ')} so'm Boshlang'ich Bonus!</span>
-                        <span style={{ background: '#10B981', color: '#fff', fontSize: '10px', padding: '2px 6px', borderRadius: '4px', fontWeight: 800 }}>BEPUL</span>
-                      </>
-                    ) : (
-                      <span style={{ color: '#b45309' }}>Tarif muddati tugagan — Kinolarni tomosha qilishda davom eting!</span>
-                    )}
-                  </div>
-                  <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', lineHeight: 1.4 }}>
-                    {canClaimBonus ? (
-                      `Yangi foydalanuvchilar uchun ${bonusAmount.toLocaleString('uz-UZ')} so'm bepul bonus mavjud! Bonusni oling va kinolarni bepul tomosha qiling.`
-                    ) : (
-                      `Kinolarni ko'rish va AI yordamchidan foydalanish uchun balansingizni minimal ${minAmount.toLocaleString('uz-UZ')}+ so'mga to'ldiring. Mablag'ingiz daqiqasigacha tejaladi!`
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {canClaimBonus ? (
-                  <button
-                    onClick={() => setIsSubscriptionModalOpen(true)}
-                    style={{
-                      background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '10px',
-                      padding: '8px 16px',
-                      fontSize: '13px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      flexShrink: 0
-                    }}
-                  >
-                    🚀 Tarifni tanlash & Boshlash
-                  </button>
-                ) : (
-                  <button
-                    onClick={() => setIsSubscriptionModalOpen(true)}
-                    style={{
-                      background: 'linear-gradient(135deg, #10B981 0%, #059669 100%)',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '10px',
-                      padding: '8px 16px',
-                      fontSize: '13px',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 12px rgba(16, 185, 129, 0.35)',
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: '6px',
-                      flexShrink: 0
-                    }}
-                  >
-                    💳 Balansni to'ldirish ({minAmount.toLocaleString('uz-UZ')}+)
-                  </button>
-                )}
-                <button
-                  onClick={() => setIsSubscriptionModalOpen(true)}
-                  style={{
-                    background: 'linear-gradient(135deg, #F59E0B 0%, #D97706 100%)',
-                    color: '#000',
-                    border: 'none',
-                    borderRadius: '10px',
-                    padding: '8px 16px',
-                    fontSize: '13px',
-                    fontWeight: 800,
-                    cursor: 'pointer',
-                    boxShadow: '0 4px 12px rgba(245, 158, 11, 0.35)',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    flexShrink: 0
-                  }}
-                >
-                  👑 Obuna & Balans
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Movies Grid */}
-          {isLoadingMovies ? (
-            <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
-              Kinolar yuklanmoqda...
-            </div>
-          ) : filteredMovies.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px', background: 'var(--pure-white)', borderRadius: '20px', border: '1.5px dashed var(--sky-border)' }}>
-              <div style={{ fontSize: '36px', marginBottom: '8px' }}>🎬</div>
-              <div style={{ fontWeight: 800, color: 'var(--text-navy)', marginBottom: '4px' }}>Kinolar topilmadi</div>
-              <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>Qidiruv yoki daraja bo'yicha boshqa variantni tanlab ko'ring.</div>
-            </div>
-          ) : (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '14px' }}>
-              {filteredMovies.map(movie => (
-                <div
-                  key={movie.id}
-                  onClick={() => navigate(`/player/${movie.id}`)}
-                  style={{
-                    background: 'var(--pure-white)',
-                    borderRadius: '16px',
-                    border: '1.5px solid var(--sky-border)',
-                    overflow: 'hidden',
-                    cursor: 'pointer',
-                    boxShadow: 'var(--shadow-card)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    transition: 'transform 0.15s ease'
-                  }}
-                >
-                  <div style={{ position: 'relative', width: '100%', height: '220px', background: '#0F172A' }}>
-                    <img
-                      src={movie.thumbnailUrl || "https://images.unsplash.com/photo-1485846234645-a62644f84728?w=300"}
-                      alt={movie.title}
-                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                    />
-                    <div style={{ position: 'absolute', top: '8px', left: '8px', display: 'flex', gap: '4px' }}>
-                      <span style={{ background: 'rgba(0,0,0,0.7)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 800 }}>
-                        🇬🇧 EN
-                      </span>
-                      {movie.level && (
-                        <span style={{ background: 'var(--primary-blue)', color: '#fff', padding: '2px 8px', borderRadius: '4px', fontSize: '11px', fontWeight: 800 }}>
-                          {movie.level}
-                        </span>
-                      )}
-                    </div>
-
-                    {!hasSubscription && (
-                      <div style={{ position: 'absolute', top: '8px', right: '8px' }}>
-                        <span style={{
-                          background: canClaimBonus
-                            ? 'linear-gradient(135deg, #10B981, #059669)' 
-                            : 'linear-gradient(135deg, #F59E0B, #D97706)',
-                          color: canClaimBonus ? '#fff' : '#000',
-                          padding: '2px 8px',
-                          borderRadius: '6px',
-                          fontSize: '11px',
-                          fontWeight: 900,
-                          boxShadow: '0 2px 8px rgba(0,0,0,0.4)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '3px'
-                        }}>
-                          {canClaimBonus ? `🎁 ${bonusAmount.toLocaleString('uz-UZ')} bonus` : '👑 Premium'}
-                        </span>
-                      </div>
-                    )}
-
-                    <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.25)' }}>
-                      <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: 'rgba(255,255,255,0.9)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--primary-blue)', boxShadow: '0 4px 12px rgba(0,0,0,0.3)' }}>
-                        <Play size={22} fill="var(--primary-blue)" style={{ marginLeft: '3px' }} />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ padding: '12px' }}>
-                    <div style={{ fontWeight: 800, fontSize: '14px', color: 'var(--text-navy)', marginBottom: '4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {movie.title}
-                    </div>
-                    <div style={{ fontSize: '12px', color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between' }}>
-                      <span>{movie.isFilm ? 'Kino' : 'Serial'}</span>
-                      <span style={{ color: 'var(--primary-blue)', fontWeight: 700 }}>Subtitrli</span>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+        <main style={{ padding: '16px 16px', flex: 1, display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '100%', boxSizing: 'border-box', overflow: 'visible' }}>
+          <MoviesSection
+            movies={movies}
+            continueWatching={continueWatching}
+            movieCategories={movieCategories}
+            isLoadingMovies={isLoadingMovies}
+            movieLangFilter={movieLangFilter}
+            setMovieLangFilter={setMovieLangFilter}
+            selectedMovieType={selectedMovieType}
+            setSelectedMovieType={setSelectedMovieType}
+            selectedMovieCategory={selectedMovieCategory}
+            setSelectedMovieCategory={setSelectedMovieCategory}
+            selectedMovieLevel={selectedMovieLevel}
+            setSelectedMovieLevel={setSelectedMovieLevel}
+            movieSearch={movieSearch}
+            setMovieSearch={setMovieSearch}
+            handleResumeWatching={handleResumeWatching}
+            handleRemoveHistory={handleRemoveHistory}
+            getCategoryIcon={getCategoryIcon}
+            isTeacher={false}
+          />
         </main>
       )}
 
@@ -2078,8 +2130,211 @@ export default function StudentMiniAppPage() {
             </div>
           )}
 
-          {/* STEP 1: Books List */}
+          {/* Sub-tab switcher: Kitoblar vs Ustozim Lug'atlari */}
           {vocabStep === 'books' && (
+            <div style={{
+              display: 'flex',
+              background: 'var(--ice-blue-bg)',
+              padding: '4px',
+              borderRadius: '14px',
+              gap: '6px',
+              border: '1.5px solid var(--sky-border)',
+              marginBottom: '4px'
+            }}>
+              <button
+                onClick={() => setVocabSection('books')}
+                style={{
+                  flex: 1,
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: vocabSection === 'books' ? 'var(--primary-blue)' : 'transparent',
+                  color: vocabSection === 'books' ? '#fff' : 'var(--text-navy)',
+                  fontWeight: 800,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s',
+                  boxShadow: vocabSection === 'books' ? '0 2px 8px rgba(37,99,235,0.25)' : 'none'
+                }}
+              >
+                <BookOpen size={16} />
+                <span>📚 Darsliklar</span>
+              </button>
+
+              <button
+                onClick={() => {
+                  setVocabSection('teacher_collections');
+                  loadTeacherCollections();
+                }}
+                style={{
+                  flex: 1,
+                  padding: '9px 12px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: vocabSection === 'teacher_collections' ? 'var(--primary-blue)' : 'transparent',
+                  color: vocabSection === 'teacher_collections' ? '#fff' : 'var(--text-navy)',
+                  fontWeight: 800,
+                  fontSize: '13px',
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '6px',
+                  transition: 'all 0.2s',
+                  boxShadow: vocabSection === 'teacher_collections' ? '0 2px 8px rgba(37,99,235,0.25)' : 'none'
+                }}
+              >
+                <Sparkles size={16} />
+                <span>⭐ Ustozim Lug'atlari ({teacherCollections.length})</span>
+              </button>
+            </div>
+          )}
+
+          {/* SECTION: Teacher Collections */}
+          {vocabStep === 'books' && vocabSection === 'teacher_collections' && (
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                <div>
+                  <div style={{ fontSize: '18px', fontWeight: 900, color: 'var(--text-navy)' }}>
+                    ⭐ Ustozim Lug'atlari
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-muted)' }}>
+                    O'qituvchingiz tomonidan tuzilgan maxsus so'zlar to'plamlari
+                  </div>
+                </div>
+                <button
+                  onClick={loadTeacherCollections}
+                  className="btn-big-white"
+                  style={{ minHeight: '36px', padding: '0 10px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  title="Yangilash"
+                >
+                  <RefreshCw size={14} className={isLoadingTeacherCollections ? 'animate-spin' : ''} />
+                </button>
+              </div>
+
+              {isLoadingTeacherCollections ? (
+                <div style={{ textAlign: 'center', padding: '40px', color: 'var(--text-muted)' }}>
+                  Lug'atlar yuklanmoqda...
+                </div>
+              ) : teacherCollections.length === 0 ? (
+                <div style={{
+                  padding: '36px 20px',
+                  textAlign: 'center',
+                  background: 'var(--pure-white)',
+                  borderRadius: '16px',
+                  border: '1.5px dashed var(--sky-border)',
+                  color: 'var(--text-muted)'
+                }}>
+                  <div style={{ fontSize: '32px', marginBottom: '8px' }}>📭</div>
+                  <div style={{ fontWeight: 700, fontSize: '15px', color: 'var(--text-navy)', marginBottom: '4px' }}>
+                    Hozircha maxsus lug'atlar yo'q
+                  </div>
+                  <div style={{ fontSize: '13px', maxWidth: '320px', margin: '0 auto' }}>
+                    Ustozingiz guruhingiz uchun yangi lug'atlar to'plamini biriktirganda, ular shu yerda ko'rinadi.
+                  </div>
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  {teacherCollections.map(col => (
+                    <div
+                      key={col.id}
+                      style={{
+                        background: 'var(--pure-white)',
+                        borderRadius: '16px',
+                        padding: '16px 18px',
+                        border: '1.5px solid var(--sky-border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '12px',
+                        boxShadow: 'var(--shadow-card)'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '8px' }}>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                            <span style={{
+                              fontSize: '11px',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '6px',
+                              background: col.languageId === 3 ? 'rgba(239, 68, 68, 0.12)' : 'rgba(37, 99, 235, 0.12)',
+                              color: col.languageId === 3 ? '#DC2626' : 'var(--primary-blue)'
+                            }}>
+                              {col.languageId === 3 ? '🇷🇺 Rus tili' : '🇬🇧 Ingliz tili'}
+                            </span>
+                            {col.targetScope === 'Group' ? (
+                              <span style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                background: 'rgba(16, 185, 129, 0.12)',
+                                color: '#059669'
+                              }}>
+                                👥 {col.targetGroupTitle || 'Guruh uchun'}
+                              </span>
+                            ) : (
+                              <span style={{
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                background: 'rgba(147, 51, 234, 0.12)',
+                                color: '#7E22CE'
+                              }}>
+                                🌐 Barcha o'quvchilar
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontWeight: 800, fontSize: '16px', color: 'var(--text-navy)' }}>
+                            {col.title}
+                          </div>
+                          {col.description && (
+                            <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                              {col.description}
+                            </div>
+                          )}
+                          <div style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px', display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <span>📝 {col.wordsCount} ta so'z</span>
+                            {col.teacherName && (
+                              <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                <GraduationCap size={13} color="var(--primary-blue)" />
+                                {col.teacherName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                        <button
+                          onClick={() => openVocabModalForCustomCollection(col, 'flashcards')}
+                          className="btn-big-white"
+                          style={{ minHeight: '44px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                        >
+                          <BookOpen size={16} /> Flashcardlar
+                        </button>
+                        <button
+                          onClick={() => openVocabModalForCustomCollection(col, 'quiz')}
+                          className="btn-big-blue"
+                          style={{ minHeight: '44px', fontSize: '13px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }}
+                        >
+                          <Trophy size={16} /> Test topshirish
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* STEP 1: Books List */}
+          {vocabStep === 'books' && vocabSection === 'books' && (
             <div>
               <div style={{ fontSize: '18px', fontWeight: 900, color: 'var(--text-navy)', marginBottom: '4px' }}>
                 📖 Darslik Kitoblar
@@ -2246,6 +2501,7 @@ export default function StudentMiniAppPage() {
           } else if (tabId === 'vocabulary') {
             setMainTab('vocabulary');
             loadBooks();
+            loadTeacherCollections();
           } else {
             setMainTab('homework');
           }
@@ -2479,8 +2735,21 @@ export default function StudentMiniAppPage() {
                       }}
                     >
                       <div>
-                        <div style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-navy)' }}>
-                          {g.title}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          <span style={{ fontSize: '16px', fontWeight: 800, color: 'var(--text-navy)' }}>
+                            {g.title}
+                          </span>
+                          <span style={{
+                            fontSize: '11px',
+                            fontWeight: 700,
+                            padding: '2px 8px',
+                            borderRadius: '6px',
+                            background: g.languageId === 3 ? '#EFF6FF' : '#F0FDF4',
+                            color: g.languageId === 3 ? '#1D4ED8' : '#15803D',
+                            border: g.languageId === 3 ? '1px solid #BFDBFE' : '1px solid #BBF7D0'
+                          }}>
+                            {g.languageId === 3 ? '🇷🇺 Rus tili' : '🇬🇧 Ingliz tili'}
+                          </span>
                         </div>
                         <div style={{ fontSize: '13px', color: 'var(--text-muted)', marginTop: '2px' }}>
                           Telegram ID: {g.telegramChatId}

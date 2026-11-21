@@ -60,6 +60,21 @@ function initTelegramAndSafeArea() {
     try {
       const root = document.documentElement;
       const tg = (window as any).Telegram?.WebApp;
+      const platform = (tg?.platform || '').toLowerCase();
+      const isTgDesktop = ['tdesktop', 'macos', 'web', 'weba', 'webk'].includes(platform);
+      const isTg = Boolean(tg && (tg.initData?.length > 0 || (platform && platform !== 'unknown') || tg.version));
+
+      // Check Fullscreen state
+      const isFs = Boolean(
+        tg?.isFullscreen ||
+        root.classList.contains('is-fullscreen') ||
+        root.classList.contains('is-tma-fullscreen') ||
+        document.fullscreenElement ||
+        (document as any).webkitFullscreenElement
+      );
+
+      // 1. Mobil qurilmada gorizontal (landscape) yotqizilgan holat
+      const isLandscapeMobile = (window.innerWidth > window.innerHeight) && (window.innerHeight <= 550 || window.innerWidth <= 950);
 
       let safeTop = 0;
       let safeBottom = 0;
@@ -81,13 +96,55 @@ function initTelegramAndSafeArea() {
         }
       }
 
+      if (isTg) {
+        root.classList.add('is-tma');
+      } else {
+        root.classList.remove('is-tma');
+      }
+
+      if (!isFs) {
+        // FULL SCREEN BO'LMASA:
+        // Telegram default header ('X' va ortga) webviewdan tashqarida joylashgan!
+        // Shuning uchun full screen bo'lmaganda tepadan bo'shliq tashlanmaydi (0px)
+        safeTop = 0;
+        root.classList.remove('is-tma-fullscreen');
+        root.classList.remove('is-tma-portrait');
+        root.classList.remove('is-tma-landscape');
+      } else {
+        // FAQAT FULL SCREEN REJIMIDA:
+        root.classList.add('is-tma-fullscreen');
+
+        if (isLandscapeMobile) {
+          // Mobil gorizontal (landscape) yotqizilganda:
+          // Tepa qismida ham to'liq ko'rinadigan bo'ladi (safeTop: 0)
+          safeTop = 0;
+          root.classList.add('is-tma-landscape');
+          root.classList.remove('is-tma-portrait');
+        } else {
+          // Mobil vertikal (portrait) fullscreen:
+          // Telegramning default tepadagi 'X' va 'ortga' floating tugmalari webview ichida turgani uchun
+          // barcha screenlar ushbu tugmalardan pastda joylashadi
+          root.classList.remove('is-tma-landscape');
+          root.classList.add('is-tma-portrait');
+
+          if (isTg && !isTgDesktop) {
+            safeTop = Math.max(safeTop, 54);
+          }
+        }
+      }
+
       root.style.setProperty('--tg-safe-top', `${safeTop}px`);
+      root.style.setProperty('--tg-safe-area-top', `${safeTop}px`);
+      root.style.setProperty('--safe-top', `${safeTop}px`);
+      root.style.setProperty('--safe-area-top', `${safeTop}px`);
+
       root.style.setProperty('--tg-safe-bottom', `${safeBottom}px`);
+      root.style.setProperty('--tg-safe-area-bottom', `${safeBottom}px`);
+      root.style.setProperty('--safe-bottom', `${safeBottom}px`);
+      root.style.setProperty('--safe-area-bottom', `max(${safeBottom}px, env(safe-area-inset-bottom, 0px))`);
+
       root.style.setProperty('--tg-safe-left', `${safeLeft}px`);
       root.style.setProperty('--tg-safe-right', `${safeRight}px`);
-
-      root.style.setProperty('--safe-area-top', `max(${safeTop}px, env(safe-area-inset-top, 0px))`);
-      root.style.setProperty('--safe-area-bottom', `max(${safeBottom}px, env(safe-area-inset-bottom, 0px))`);
       root.style.setProperty('--safe-area-left', `max(${safeLeft}px, env(safe-area-inset-left, 0px))`);
       root.style.setProperty('--safe-area-right', `max(${safeRight}px, env(safe-area-inset-right, 0px))`);
 
@@ -154,6 +211,16 @@ window.fetch = async (...args) => {
   };
 
   const response = await originalFetch(resource, updatedConfig);
+  if (response.status === 403) {
+    try {
+      const clone = response.clone();
+      clone.json().then(data => {
+        if (data && data.code === 'USER_BLOCKED') {
+          window.dispatchEvent(new CustomEvent('user-blocked', { detail: data }));
+        }
+      }).catch(() => {});
+    } catch {}
+  }
   if (response.status === 401) {
     const url = typeof resource === 'string' ? resource : (resource as Request).url;
     if (url.includes('/api/auth/refresh') || url.includes('/api/auth/logout') || url.includes('/api/auth/magic-login')) {

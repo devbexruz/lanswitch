@@ -24,6 +24,8 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
   const isTeacherRoute = variant ? variant === 'teacher' : location.pathname.startsWith('/teacher');
   const currentRole = isTeacherRoute ? 'Teacher' : 'Student';
   const isRoleSubActive = user?.isAdmin || (hasSubscription && (isTeacherRoute ? subscription?.targetRole === 'Teacher' : true));
+  const isStudentSubOnTeacher = hasSubscription && subscription?.targetRole === 'Student' && isTeacherRoute;
+  const currentBalance = user?.balance ?? 0;
 
   // Close when clicking outside
   useEffect(() => {
@@ -70,6 +72,7 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
       {/* Trigger Button */}
       <button
         onClick={() => setIsOpen(prev => !prev)}
+        className="profile-dropdown-trigger"
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -80,7 +83,8 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
           borderRadius: 'var(--radius-pill)',
           cursor: 'pointer',
           transition: 'all 0.15s ease',
-          boxShadow: 'var(--shadow-subtle)'
+          boxShadow: 'var(--shadow-subtle)',
+          flexShrink: 0
         }}
       >
         {user?.profileImage ? (
@@ -111,28 +115,36 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
           </div>
         )}
 
-        <div style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth: '105px' }}>
+        <div className="hide-on-small-mobile" style={{ textAlign: 'left', display: 'flex', flexDirection: 'column', minWidth: 0, maxWidth: '125px' }}>
           <span style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text-navy)', lineHeight: 1.2, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {user?.fullName || 'Foydalanuvchi'}
           </span>
           <span style={{
             fontSize: '10.5px',
-            color: isRoleSubActive ? '#059669' : '#DC2626',
+            color: user?.isAdmin ? '#4F46E5' : isRoleSubActive ? '#059669' : isStudentSubOnTeacher ? '#2563EB' : currentBalance > 0 ? '#059669' : '#DC2626',
             fontWeight: 800,
             whiteSpace: 'nowrap',
             display: 'flex',
             alignItems: 'center',
-            gap: '3px'
+            gap: '3px',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}>
-            {isRoleSubActive ? (
-              <span>{subscription?.planName ? subscription.planName.replace('Ustoz - ', '') : (user?.isAdmin ? 'Admin' : 'Premium')}</span>
+            {user?.isAdmin ? (
+              <span>👑 Admin</span>
+            ) : isRoleSubActive ? (
+              <span>● {subscription?.planName ? subscription.planName.replace('Ustoz - ', '') : 'Premium'}</span>
+            ) : isStudentSubOnTeacher ? (
+              <span>🎓 Talaba tarifi</span>
+            ) : currentBalance > 0 ? (
+              <span>💳 {currentBalance.toLocaleString('uz-UZ')} so'm</span>
             ) : (
-              <span>🔴 Tugagan</span>
+              <span>🔴 Balans: 0 so'm</span>
             )}
           </span>
         </div>
 
-        <ChevronDown size={16} color="var(--text-muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease' }} />
+        <ChevronDown className="hide-on-small-mobile" size={16} color="var(--text-muted)" style={{ transform: isOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s ease', flexShrink: 0 }} />
       </button>
 
       {/* Dropdown Menu (Underneath profile button) */}
@@ -307,6 +319,22 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
                 {currentRole === 'Student' && <Check size={14} />}
               </button>
             </div>
+
+            {/* Hint for Student on Teacher view */}
+            {isStudentSubOnTeacher && (
+              <div style={{
+                fontSize: '11px',
+                color: '#1E40AF',
+                background: '#EFF6FF',
+                border: '1px solid #BFDBFE',
+                borderRadius: '8px',
+                padding: '6px 8px',
+                marginTop: '6px',
+                lineHeight: 1.4
+              }}>
+                💡 <b>Eslatma:</b> Sizda Talaba tarifi faol. O'qituvchi vositalarini ishlatish uchun Ustoz tarifiga o'tishingiz kerak. Istalgan paytda ortiqcha xarajatsiz yana Talaba rejimiga qaytishingiz mumkin.
+              </div>
+            )}
           </div>
 
           {/* Tariflar / Obunalar */}
@@ -321,17 +349,25 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
               gap: '10px',
               padding: '11px 12px',
               borderRadius: '12px',
-              background: hasSubscription 
+              background: isRoleSubActive 
                 ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(5, 150, 105, 0.15))' 
-                : canClaimBonus
-                  ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(5, 150, 105, 0.2))'
-                  : 'linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(220, 38, 38, 0.14))',
-              border: hasSubscription 
+                : isStudentSubOnTeacher
+                  ? 'linear-gradient(135deg, rgba(37, 99, 235, 0.08), rgba(59, 130, 246, 0.14))'
+                  : canClaimBonus
+                    ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.12), rgba(5, 150, 105, 0.2))'
+                    : currentBalance > 0
+                      ? 'linear-gradient(135deg, rgba(16, 185, 129, 0.08), rgba(5, 150, 105, 0.15))'
+                      : 'linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(220, 38, 38, 0.14))',
+              border: isRoleSubActive 
                 ? '1.5px solid #10B981' 
-                : canClaimBonus
-                  ? '1.5px solid #10B981'
-                  : '1.5px solid #FCA5A5',
-              color: hasSubscription ? '#065F46' : canClaimBonus ? '#065F46' : '#991B1B',
+                : isStudentSubOnTeacher
+                  ? '1.5px solid #93C5FD'
+                  : canClaimBonus
+                    ? '1.5px solid #10B981'
+                    : currentBalance > 0
+                      ? '1.5px solid #10B981'
+                      : '1.5px solid #FCA5A5',
+              color: isRoleSubActive ? '#065F46' : isStudentSubOnTeacher ? '#1E40AF' : canClaimBonus ? '#065F46' : currentBalance > 0 ? '#065F46' : '#991B1B',
               fontSize: '13px',
               fontWeight: 800,
               cursor: 'pointer',
@@ -339,26 +375,43 @@ export default function ProfileDropdown({ onNavigateTab, variant }: ProfileDropd
               transition: 'all 0.15s ease'
             }}
           >
-            <Crown size={18} color={hasSubscription ? '#10B981' : canClaimBonus ? '#10B981' : '#DC2626'} />
-            <div style={{ display: 'flex', flexDirection: 'column' }}>
-              <span style={{ color: hasSubscription ? '#065F46' : canClaimBonus ? '#065F46' : '#991B1B', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <Crown size={18} color={isRoleSubActive ? '#10B981' : isStudentSubOnTeacher ? '#2563EB' : canClaimBonus ? '#10B981' : currentBalance > 0 ? '#10B981' : '#DC2626'} />
+            <div style={{ display: 'flex', flexDirection: 'column', width: '100%' }}>
+              <span style={{ color: isRoleSubActive ? '#065F46' : isStudentSubOnTeacher ? '#1E40AF' : canClaimBonus ? '#065F46' : currentBalance > 0 ? '#065F46' : '#991B1B', fontWeight: 900, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
                 <span>Tariflar va Balans</span>
-                {!hasSubscription && !canClaimBonus && (
-                  <span style={{ background: '#DC2626', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
-                    Tugagan
+                {isStudentSubOnTeacher ? (
+                  <span style={{ background: '#2563EB', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                    Talaba tarifi faol
                   </span>
-                )}
-                {canClaimBonus && (
+                ) : isRoleSubActive ? (
+                  <span style={{ background: '#10B981', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                    ● Faol
+                  </span>
+                ) : canClaimBonus ? (
                   <span style={{ background: '#10B981', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
                     🎁 {bonusAmount.toLocaleString('uz-UZ')} bonus
                   </span>
+                ) : currentBalance > 0 ? (
+                  <span style={{ background: '#10B981', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                    💳 {currentBalance.toLocaleString('uz-UZ')} so'm
+                  </span>
+                ) : (
+                  <span style={{ background: '#DC2626', color: '#fff', fontSize: '9.5px', padding: '1px 5px', borderRadius: '4px', fontWeight: 800 }}>
+                    🔴 Balans: 0 so'm
+                  </span>
                 )}
               </span>
-              <span style={{ fontSize: '11px', color: hasSubscription ? '#047857' : canClaimBonus ? '#059669' : '#DC2626', fontWeight: 800 }}>
-                {hasSubscription ? (
+              <span style={{ fontSize: '11px', color: isRoleSubActive ? '#047857' : isStudentSubOnTeacher ? '#1D4ED8' : canClaimBonus ? '#059669' : currentBalance > 0 ? '#047857' : '#DC2626', fontWeight: 700, marginTop: '2px', lineHeight: 1.35 }}>
+                {isRoleSubActive ? (
                   subscription?.formattedRemainingTime ? `⏳ ${subscription.formattedRemainingTime}` : '✨ Obuna faol'
+                ) : isStudentSubOnTeacher ? (
+                  `Ustoz vositalari uchun tarifni yangilang. Istalgan paytda Talabaga osongina qaytishingiz mumkin.`
+                ) : canClaimBonus ? (
+                  `🎁 ${bonusAmount.toLocaleString('uz-UZ')} bonusni oling!`
+                ) : currentBalance > 0 ? (
+                  `Balansingizdan foydalanib tarif rejasini tanlang`
                 ) : (
-                  canClaimBonus ? `🎁 ${bonusAmount.toLocaleString('uz-UZ')} bonusni oling!` : "🔴 Tarif muddati tugagan"
+                  `🔴 Balans tugagan. To'ldirish min 15 000 so'm (${isTeacherRoute ? "~4-5 kunga yetadi" : "~15 kunga yetadi"})`
                 )}
               </span>
             </div>

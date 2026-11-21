@@ -4,7 +4,8 @@
 
 export function isTelegramWebApp(): boolean {
   if (typeof window === 'undefined') return false;
-  return Boolean((window as any).Telegram?.WebApp?.initData || (window as any).Telegram?.WebApp?.version);
+  const initData = (window as any).Telegram?.WebApp?.initData;
+  return Boolean(initData && typeof initData === 'string' && initData.length > 0);
 }
 
 /**
@@ -69,14 +70,20 @@ export function toggleAppFullscreen(
         if (currentlyFs) {
           tg.exitFullscreen?.();
           setIsFullscreen(false);
+          document.documentElement.classList.remove('is-fullscreen', 'is-tma-fullscreen');
         } else {
           tg.requestFullscreen?.();
           tg.expand?.();
           setIsFullscreen(true);
+          document.documentElement.classList.add('is-fullscreen', 'is-tma-fullscreen');
         }
       } else {
-        setIsFullscreen(!isFullscreen);
+        const nextFs = !isFullscreen;
+        setIsFullscreen(nextFs);
+        document.documentElement.classList.toggle('is-fullscreen', nextFs);
+        document.documentElement.classList.toggle('is-tma-fullscreen', nextFs);
       }
+      window.dispatchEvent(new Event('resize'));
     } catch (e) {
       console.warn('Mobile tg fullscreen error:', e);
     }
@@ -188,17 +195,47 @@ export function initTelegramSafeAreas() {
 
   const update = () => {
     try {
+      const platform = (tg?.platform || '').toLowerCase();
+      const isTgDesktop = ['tdesktop', 'macos', 'web', 'weba', 'webk'].includes(platform);
+      const isLandscapeMobile = (window.innerWidth > window.innerHeight) && (window.innerHeight <= 550 || window.innerWidth <= 950);
+
       const cs = tg.contentSafeAreaInset || tg.safeAreaInset;
       const sa = tg.safeAreaInset;
-      const top = cs?.top ?? sa?.top ?? 0;
-      const bottom = cs?.bottom ?? sa?.bottom ?? 0;
-      const left = cs?.left ?? sa?.left ?? 0;
-      const right = cs?.right ?? sa?.right ?? 0;
+      let top = Math.max(Number(cs?.top) || 0, Number(sa?.top) || 0);
+      const bottom = Math.max(Number(cs?.bottom) || 0, Number(sa?.bottom) || 0);
+      const left = Math.max(Number(cs?.left) || 0, Number(sa?.left) || 0);
+      const right = Math.max(Number(cs?.right) || 0, Number(sa?.right) || 0);
 
+      const isFs = Boolean(
+        tg?.isFullscreen ||
+        document.documentElement.classList.contains('is-fullscreen') ||
+        document.documentElement.classList.contains('is-tma-fullscreen') ||
+        document.fullscreenElement ||
+        (document as any).webkitFullscreenElement
+      );
+
+      if (!isFs) {
+        top = 0;
+      } else if (isLandscapeMobile) {
+        top = 0;
+      } else if (!isTgDesktop) {
+        top = Math.max(top, 54);
+      }
+
+      document.documentElement.style.setProperty('--tg-safe-top', `${top}px`);
       document.documentElement.style.setProperty('--tg-safe-area-top', `${top}px`);
+      document.documentElement.style.setProperty('--safe-top', `${top}px`);
+      document.documentElement.style.setProperty('--safe-area-top', `${top}px`);
+
+      document.documentElement.style.setProperty('--tg-safe-bottom', `${bottom}px`);
       document.documentElement.style.setProperty('--tg-safe-area-bottom', `${bottom}px`);
-      document.documentElement.style.setProperty('--tg-safe-area-left', `${left}px`);
-      document.documentElement.style.setProperty('--tg-safe-area-right', `${right}px`);
+      document.documentElement.style.setProperty('--safe-bottom', `${bottom}px`);
+      document.documentElement.style.setProperty('--safe-area-bottom', `${bottom}px`);
+
+      document.documentElement.style.setProperty('--tg-safe-left', `${left}px`);
+      document.documentElement.style.setProperty('--tg-safe-right', `${right}px`);
+      document.documentElement.style.setProperty('--safe-area-left', `${left}px`);
+      document.documentElement.style.setProperty('--safe-area-right', `${right}px`);
     } catch (e) {
       console.warn('Error reading Telegram safe area insets', e);
     }
@@ -210,5 +247,7 @@ export function initTelegramSafeAreas() {
     tg.onEvent?.('safeAreaChanged', update);
     tg.onEvent?.('fullscreenChanged', update);
     tg.onEvent?.('viewportChanged', update);
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
   } catch {}
 }

@@ -51,9 +51,46 @@
 
   /* Safe Area Insets (for Notch, Dynamic Island, Home Indicator & TMA) */
   --safe-area-top: max(var(--tg-safe-top, 0px), var(--tg-content-top, 0px), var(--tg-safe-area-inset-top, 0px), var(--tg-content-safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-top: var(--safe-area-top);
   --safe-area-bottom: max(var(--tg-safe-bottom, 0px), var(--tg-content-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px), var(--tg-content-safe-area-inset-bottom, 0px), env(safe-area-inset-bottom, 0px));
+  --safe-bottom: var(--safe-area-bottom);
   --safe-area-left: max(var(--tg-safe-left, 0px), var(--tg-safe-area-inset-left, 0px), env(safe-area-inset-left, 0px));
+  --safe-left: var(--safe-area-left);
   --safe-area-right: max(var(--tg-safe-right, 0px), var(--tg-safe-area-inset-right, 0px), env(safe-area-inset-right, 0px));
+  --safe-right: var(--safe-area-right);
+}
+
+/* Telegram Mini App Top Separation:
+   FAQAT fullscreen holatida va vertikal (portrait) rejimda:
+   Telegramning floating overlay 'X' va 'ortga' tugmalari webview ichida suzib turgani uchun
+   kontent ushbu tugmalar ostida qolmasligi uchun 54px pastga suriladi. */
+html.is-tma-fullscreen.is-tma-portrait {
+  --safe-area-top: max(54px, var(--tg-safe-top, 0px), var(--tg-safe-area-inset-top, 0px), var(--tg-content-safe-area-inset-top, 0px), env(safe-area-inset-top, 0px));
+  --safe-top: var(--safe-area-top);
+}
+
+/* Fullscreen bo'lmaganda (standart Telegram oynasida) yoki
+   mobil qurilma gorizontal (landscape) yotqizilganda:
+   Tepadan sun'iy bo'shliq tashlanmaydi (0px)! */
+html:not(.is-tma-fullscreen),
+html.is-tma-landscape {
+  --safe-area-top: 0px !important;
+  --safe-top: 0px !important;
+  --tg-safe-top: 0px !important;
+  --tg-safe-area-top: 0px !important;
+  --tg-content-safe-area-inset-top: 0px !important;
+}
+
+@media (orientation: landscape) and (max-height: 550px) {
+  :root,
+  html,
+  html.is-tma-landscape {
+    --safe-area-top: 0px !important;
+    --safe-top: 0px !important;
+    --tg-safe-top: 0px !important;
+    --tg-safe-area-top: 0px !important;
+    --tg-content-safe-area-inset-top: 0px !important;
+  }
 }
 
 * {
@@ -304,6 +341,12 @@ html, body, #root, * {
     max-width: none !important;
     padding-bottom: 40px !important;
   }
+  .app-page-wrapper.no-sidebar,
+  .app-page-wrapper.full-content {
+    margin-left: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+  }
 }
 
 @media (max-width: 768px) {
@@ -341,4 +384,486 @@ html, body, #root, * {
   padding-bottom: calc(8px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px))) !important;
   padding-left: calc(8px + var(--safe-area-left, env(safe-area-inset-left, 0px))) !important;
   padding-right: calc(8px + var(--safe-area-right, env(safe-area-inset-right, 0px))) !important;
+}
+
+/* ==========================================================================
+   AI Chat Task Creation Copilot Dock (ChatGPT / Claude / Gemini Style)
+   ========================================================================== */
+
+@keyframes aiGlowPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.3), 0 8px 32px rgba(37, 99, 235, 0.12);
+    border-color: rgba(59, 130, 246, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.5), 0 12px 36px rgba(56, 189, 248, 0.22);
+    border-color: rgba(56, 189, 248, 0.6);
+  }
+}
+
+@keyframes aiShimmerGradient {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+@keyframes aiDotFlashing {
+  0% {
+    opacity: 0.2;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  100% {
+    opacity: 0.2;
+    transform: scale(0.8);
+  }
+}
+
+.ai-dock-fixed-wrapper {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: linear-gradient(180deg, rgba(239, 246, 255, 0) 0%, rgba(248, 250, 252, 0.88) 25%, rgba(255, 255, 255, 0.98) 100%);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  padding: 10px 16px calc(14px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  z-index: 60;
+  border-top: 1px solid rgba(219, 234, 254, 0.8);
+}
+
+.ai-dock-card {
+  max-width: 980px;
+  margin: 0 auto;
+  background: #FFFFFF;
+  border-radius: 20px;
+  border: 1.5px solid #DBEAFE;
+  box-shadow: 0 8px 30px -4px rgba(15, 23, 42, 0.08), 0 2px 8px rgba(37, 99, 235, 0.04);
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  position: relative;
+  overflow: hidden;
+}
+
+.ai-dock-card:focus-within {
+  border-color: #3B82F6;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16), 0 12px 36px -4px rgba(37, 99, 235, 0.12);
+}
+
+.ai-dock-card.generating {
+  animation: aiGlowPulse 2.5s infinite ease-in-out;
+  border-color: #38BDF8;
+}
+
+.ai-shimmer-bar {
+  height: 3px;
+  width: 100%;
+  background: linear-gradient(90deg, #2563EB, #38BDF8, #818CF8, #38BDF8, #2563EB);
+  background-size: 200% 100%;
+  animation: aiShimmerGradient 2s infinite linear;
+}
+
+.ai-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px 4px 14px;
+  border-bottom: 1px solid #F1F5F9;
+  font-size: 11.5px;
+}
+
+.ai-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: linear-gradient(135deg, rgba(37, 99, 235, 0.08) 0%, rgba(56, 189, 248, 0.12) 100%);
+  color: #1D4ED8;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  border: 1px solid rgba(59, 130, 246, 0.2);
+}
+
+.ai-live-dot {
+  width: 7px;
+  height: 7px;
+  background-color: #10B981;
+  border-radius: 50%;
+  box-shadow: 0 0 6px #10B981;
+  display: inline-block;
+}
+
+.ai-pills-scroll {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 8px 14px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ai-pills-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.ai-smart-pill {
+  background: #F8FAFC;
+  border: 1px solid #E2E8F0;
+  border-radius: 999px;
+  padding: 5px 12px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--text-navy-secondary);
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  transition: all 0.2s;
+}
+
+.ai-smart-pill:hover {
+  background: #EFF6FF;
+  border-color: #BFDBFE;
+  color: var(--primary-blue);
+  transform: translateY(-1px);
+}
+
+.ai-input-body {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 14px 10px 14px;
+  gap: 8px;
+}
+
+.ai-textarea {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-navy);
+  outline: none;
+  resize: none;
+  line-height: 1.5;
+  min-height: 44px;
+  max-height: 160px;
+  overflow-y: auto;
+  font-family: inherit;
+}
+
+.ai-textarea::placeholder {
+  color: #94A3B8;
+  font-weight: 500;
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.ai-dock-bottom-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.ai-keyboard-hint {
+  font-size: 11.5px;
+  color: #64748B;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-keyboard-hint kbd {
+  background: #F1F5F9;
+  border: 1px solid #CBD5E1;
+  border-radius: 5px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+  font-family: inherit;
+  font-weight: 700;
+  color: #475569;
+}
+
+.btn-ai-send {
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  color: #FFFFFF;
+  border: none;
+  border-radius: 12px;
+  padding: 8px 18px;
+  font-size: 13.5px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.btn-ai-send:hover:not(:disabled) {
+  background: linear-gradient(135deg, #3B82F6 0%, #2563EB 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 20px rgba(37, 99, 235, 0.45);
+}
+
+.btn-ai-send:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Collapsible AI Chat History Stream */
+.ai-chat-history-drawer {
+  background: #F8FAFC;
+  border-bottom: 1.5px solid #E2E8F0;
+  padding: 12px 14px;
+  max-height: 220px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ai-msg-bubble {
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  max-width: 85%;
+  word-break: break-word;
+}
+
+.ai-msg-bubble.user {
+  align-self: flex-end;
+  background: #2563EB;
+  color: #FFFFFF;
+  border-bottom-right-radius: 4px;
+  font-weight: 600;
+}
+
+.ai-msg-bubble.assistant {
+  align-self: flex-start;
+  background: #FFFFFF;
+  color: #0F172A;
+  border: 1px solid #E2E8F0;
+  border-bottom-left-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.03);
+}
+
+.ai-typing-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+}
+
+.ai-typing-dot {
+  width: 5px;
+  height: 5px;
+  background: #3B82F6;
+  border-radius: 50%;
+  animation: aiDotFlashing 1.2s infinite ease-in-out;
+}
+
+.ai-typing-dot:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.ai-typing-dot:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@media (max-width: 640px) {
+  .ai-keyboard-hint {
+    display: none;
+  }
+  .ai-dock-bottom-toolbar {
+    justify-content: flex-end;
+  }
+  .btn-ai-send {
+    width: 100%;
+    justify-content: center;
+    padding: 11px 18px;
+    font-size: 14px;
+    border-radius: 14px;
+  }
+  .ai-dock-fixed-wrapper {
+    padding: 8px 10px calc(10px + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+  .ai-dock-card {
+    border-radius: 16px;
+  }
+}
+
+/* Redesigned Structured Assignment Cards */
+.assignment-card-structured {
+  background: var(--pure-white);
+  border-radius: 20px;
+  padding: 20px 22px;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+  border: 1.5px solid var(--sky-border);
+  transition: all 0.2s ease;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.assignment-card-structured:hover {
+  border-color: #93C5FD;
+  box-shadow: 0 8px 24px rgba(37, 99, 235, 0.08);
+}
+
+.assignment-card-structured.expired {
+  border-color: #E2E8F0;
+  background: #FCFDFE;
+  opacity: 0.95;
+}
+
+/* Redesigned Create Assignment Copilot & Manual Draft Layout */
+.create-assignment-layout {
+  display: grid;
+  grid-template-columns: 410px 1fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.create-assignment-layout.minimized {
+  display: block;
+  max-width: 900px;
+  margin: 0 auto;
+}
+
+@media (max-width: 991px) {
+  .create-assignment-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+}
+
+.ai-copilot-workspace {
+  background: #FFFFFF;
+  border: 1.5px solid #DBEAFE;
+  border-radius: 20px;
+  box-shadow: 0 4px 24px -2px rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+  transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ai-copilot-workspace:focus-within {
+  border-color: #3B82F6;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12), 0 8px 28px rgba(37, 99, 235, 0.1);
+}
+
+.ai-copilot-workspace.generating {
+  animation: aiGlowPulse 2.5s infinite ease-in-out;
+  border-color: #38BDF8;
+}
+
+.ai-copilot-chat-messages {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  max-height: 520px;
+  min-height: 360px;
+  background: #F8FAFC;
+  scroll-behavior: smooth;
+}
+
+@media (max-width: 991px) {
+  .ai-copilot-chat-messages {
+    max-height: 55vh;
+    min-height: 280px;
+    padding: 12px;
+  }
+}
+
+.ai-floating-reopen-btn {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  background: linear-gradient(135deg, #2563EB 0%, #1D4ED8 100%);
+  color: #FFFFFF;
+  border: none;
+  border-radius: 999px;
+  padding: 12px 22px;
+  font-size: 14px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-shadow: 0 8px 28px rgba(37, 99, 235, 0.45);
+  cursor: pointer;
+  z-index: 50;
+  transition: all 0.2s ease;
+}
+
+.ai-floating-reopen-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  box-shadow: 0 12px 32px rgba(37, 99, 235, 0.55);
+}
+
+@media (max-width: 991px) {
+  .show-on-mobile-only {
+    display: flex !important;
+  }
+  .hide-on-mobile {
+    display: none !important;
+  }
+  .hide-mobile-view {
+    display: none !important;
+  }
+  .active-mobile-view {
+    display: flex !important;
+  }
+}
+
+@media (min-width: 992px) {
+  .show-on-mobile-only {
+    display: none !important;
+  }
+  .hide-on-mobile {
+    display: flex !important;
+  }
+  .hide-mobile-view {
+    display: flex !important;
+  }
+}
+
+@media (max-width: 600px) {
+  .hide-on-small-mobile {
+    display: none !important;
+  }
+  .app-topbar {
+    gap: 8px !important;
+    padding-left: calc(10px + var(--safe-area-left, env(safe-area-inset-left, 0px))) !important;
+    padding-right: calc(10px + var(--safe-area-right, env(safe-area-inset-right, 0px))) !important;
+  }
+  .profile-dropdown-trigger {
+    padding: 3px !important;
+    gap: 0 !important;
+    border-radius: 50% !important;
+  }
+  .topbar-group-btn {
+    min-width: 130px !important;
+    max-width: calc(100vw - 110px) !important;
+    flex: 1 1 auto !important;
+  }
 }
