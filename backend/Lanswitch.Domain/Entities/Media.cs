@@ -13,6 +13,7 @@ public class Media : BaseEntity
     public int? DurationalMinutes { get; set; }
     public bool IsFilm { get; set; }
     public long ViewsCount { get; set; } = 0;
+    public bool IsPublished { get; set; } = true;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public virtual Language? Language { get; set; }

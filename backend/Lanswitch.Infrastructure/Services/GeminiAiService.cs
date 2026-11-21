@@ -5,6 +5,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Lanswitch.Application.Interfaces;
@@ -268,11 +269,20 @@ Return ONLY a JSON array of objects. Each object must have: 'StartTime' (string 
 
     public async Task<List<SentenceAnalysisResult>?> AnalyzeGrammarAsync(string subtitlesJson, string targetLanguage = "Ingliz")
     {
+        bool isRussian = targetLanguage.Contains("Rus", StringComparison.OrdinalIgnoreCase) || 
+                         targetLanguage.Contains("ru", StringComparison.OrdinalIgnoreCase) ||
+                         targetLanguage.Contains("Рус", StringComparison.OrdinalIgnoreCase);
+
+        var allGrammar = await _grammarContextRepo.GetAllAsync();
+        var grammarContexts = allGrammar
+            .Where(gc => isRussian ? gc.LanguageId == 3 : (gc.LanguageId == 2 || gc.LanguageId == 1))
+            .ToList();
+
         var grammatik_qoidalar = "";
-        var grammarContexts = await _grammarContextRepo.GetAllAsync();
         foreach (var grammarContext in grammarContexts)
         {
-            grammatik_qoidalar += "Qoida - (ID:" + grammarContext.Id + "): "+ grammarContext.Name + " -> " + grammarContext.Content + "\n";
+            var summary = !string.IsNullOrWhiteSpace(grammarContext.Description) ? grammarContext.Description : grammarContext.Name;
+            grammatik_qoidalar += "Qoida - (ID:" + grammarContext.Id + "): " + grammarContext.Name + " -> " + summary + "\n";
         }
 
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE")
@@ -280,7 +290,8 @@ Return ONLY a JSON array of objects. Each object must have: 'StartTime' (string 
             
         // REAL ISHLAB TURGAN V1 ENDPOINT VA 1.5-FLASH MODELI
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
-        var prompt = $@"Siz {targetLanguage} tilini o'rgatuvchi tajribali ustozsiz. Quyida sizga JSON array ko'rinishida subtitrlar ro'yxati (ID va Text) beriladi:
+        var langName = isRussian ? "Rus" : "Ingliz";
+        var prompt = $@"Siz {langName} tilini o'rgatuvchi tajribali ustozsiz. Quyida sizga JSON array ko'rinishida subtitrlar ro'yxati (ID va Text) beriladi:
     {subtitlesJson}
 
     GRAMMATIK QOIDALAR:
@@ -296,9 +307,9 @@ Return ONLY a JSON array of objects. Each object must have: 'StartTime' (string 
     7. Har bir gap analiz resultda grammatik qoida nomi ishlatilishi mumkin ammo uning id si ishlatilmasligi lozim.
     Natijalar FAKAT JSON array formatida bo'lishi shart. Har bir obyekt quyidagi formatda bo'lsin:
     - ""subtitleId"": (raqam) Ushbu gap qaysi subtitrga tegishli ekanligi.
-    - ""sentenceText"": (string) Ajratib olingan inglizcha gap.
+    - ""sentenceText"": (string) Ajratib olingan {langName}cha gap.
     - ""aiAnalysis"": (string) Shu gapning tabiiy tarjimasi, so'zma-so'z arxitekturasi va grammatik tahlili (Markdown formatida).
-    - ""rootWords"": (array) Obyektlar ro'yxati, har bir obyektda ""word"" (inglizcha o'zak so'z) va ""translation"" (o'zbekcha tarjimasi).
+    - ""rootWords"": (array) Obyektlar ro'yxati, har bir obyektda ""word"" ({langName}cha o'zak so'z) va ""translation"" (o'zbekcha tarjimasi).
     - ""grammarContextIds"": (array of integers) Gap mos keladigan qoidalarning faqat ID raqamlari massivi. Masalan: [1, 2]. Agar to'g'ri kelmasa [] yozing. Ichiga string yoki obyekt yozmang!
     Hech qanday qo'shimcha matn qo'shmang, faqat toza JSON array qaytaring.";
 
@@ -351,7 +362,17 @@ Return ONLY a JSON array of objects. Each object must have: 'StartTime' (string 
                     if (cleanJson.EndsWith("```")) cleanJson = cleanJson.Substring(0, cleanJson.Length - 3);
                     cleanJson = cleanJson.Trim();
 
-                    var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+                    // If Gemini returns a single object { ... } instead of an array [ { ... } ], wrap it
+                    if (cleanJson.StartsWith("{") && !cleanJson.StartsWith("["))
+                    {
+                        cleanJson = "[" + cleanJson + "]";
+                    }
+
+                    var options = new JsonSerializerOptions 
+                    { 
+                        PropertyNameCaseInsensitive = true,
+                        NumberHandling = JsonNumberHandling.AllowReadingFromString
+                    };
                     return JsonSerializer.Deserialize<List<SentenceAnalysisResult>>(cleanJson, options);
                 }
                 if ((int)response.StatusCode == 429 || (int)response.StatusCode == 503)
@@ -461,14 +482,14 @@ public async Task<float[]> GenerateEmbeddingAsync(string text)
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
         
-        var systemInstruction = $@"Siz ingliz tili arxitekturasi va grammatikasi bo'yicha aniq, chuqur va o'ta ixcham AI ustozsiz. Foydalanuvchi {targetLanguage} tilini o'rganmoqda.
+        var systemInstruction = $@"Siz {targetLanguage} tili arxitekturasi va grammatikasi bo'yicha aniq, chuqur va o'ta ixcham AI ustozsiz. Foydalanuvchi {targetLanguage} tilini o'rganmoqda.
 ASOSIY TALABLAR (TOKEN TEJASH VA ANIQLIK):
 1. Kam token sarflash: Ortiqcha salom-alik, umumiy kirish yoki xulosalarsiz, to'g'ridan-to'g'ri, lo'nda va ixcham javob bering.
-2. So'zma-so'z arxitektura: Faqat umumiy ma'no bilan cheklanmang! Foydalanuvchiga ingliz tili sintaktik arxitekturasini tushunishga yordam berish uchun gapning SO'ZMA-SO'Z (literal) ma'nosi va strukturaviy tuzilishini aniq ko'rsating.
+2. So'zma-so'z arxitektura: Faqat umumiy ma'no bilan cheklanmang! Foydalanuvchiga {targetLanguage} tili sintaktik arxitekturasini tushunishga yordam berish uchun gapning SO'ZMA-SO'Z (literal) ma'nosi va strukturaviy tuzilishini aniq ko'rsating.
 3. Javob strukturasi:
    - 🎯 **Tabiiy ma'nosi**: Gapning kontekstdagi erkin, tabiiy tarjimasi.
    - 🧩 **So'zma-so'z arxitekturasi**: Gapdagi har bir so'z/birikmaning qat'iy so'zma-so'z ma'nosi va ularning bir-biriga bog'lanishi (fe'l shakli, predlog, zamon).
-   - 💡 **Arxitektura mantiqi**: Nega ingliz tilida aynan shu konstruksiya ishlatilgani haqida 1-2 qisqa jumla.";
+   - 💡 **Arxitektura mantiqi**: Nega {targetLanguage} tilida aynan shu konstruksiya ishlatilgani haqida 1-2 qisqa jumla.";
 
         var contents = new List<object>();
 
@@ -542,17 +563,31 @@ ASOSIY TALABLAR (TOKEN TEJASH VA ANIQLIK):
         return "Xatolik yuz berdi, iltimos qayta urinib ko'ring.";
     }
 
-    public async Task<string> TranslateWordAsync(string word)
+    public async Task<string> TranslateWordAsync(string word, string sourceLanguage = "auto")
     {
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE" || string.IsNullOrWhiteSpace(word))
             return word;
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
         
+        string langPrompt;
+        if (sourceLanguage == "ru" || sourceLanguage.Contains("Rus", StringComparison.OrdinalIgnoreCase) || sourceLanguage.Contains("Рус", StringComparison.OrdinalIgnoreCase))
+        {
+            langPrompt = "Ushbu ruscha so'zning o'zbekcha eng asosiy aniq tarjimasini qaytaring.";
+        }
+        else if (sourceLanguage == "en" || sourceLanguage.Contains("Ingliz", StringComparison.OrdinalIgnoreCase) || sourceLanguage.Contains("Eng", StringComparison.OrdinalIgnoreCase))
+        {
+            langPrompt = "Ushbu inglizcha so'zning o'zbekcha eng asosiy aniq tarjimasini qaytaring.";
+        }
+        else
+        {
+            langPrompt = "Ushbu so'zning (inglizcha yoki ruscha) o'zbekcha eng asosiy aniq tarjimasini qaytaring.";
+        }
+
         var requestBody = new
         {
             contents = new[] {
-                new { parts = new[] { new { text = $"Ushbu inglizcha so'zning o'zbekcha eng asosiy aniq tarjimasini qaytaring. Faqat tarjimaning o'zini yozing, hech qanday qo'shimcha so'z yoki belgi bo'lmasin. So'z: {word}" } } }
+                new { parts = new[] { new { text = $"{langPrompt} Faqat tarjimaning o'zini yozing, hech qanday qo'shimcha so'z yoki belgi bo'lmasin. So'z: {word}" } } }
             },
             generationConfig = new { 
                 thinkingConfig = new { thinkingBudget = 0 },
@@ -935,18 +970,18 @@ QAT'IY TALABLAR:
         return currentContext;
     }
 
-    public async Task<string> AnswerStudentProQuestionAsync(string question, string groupTitle)
+    public async Task<string> AnswerStudentProQuestionAsync(string question, string groupTitle, string targetLanguage = "Ingliz tili")
     {
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE")
             return "Kechirasiz, AI xizmati vaqtincha mavjud emas.";
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
 
-        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida ingliz tili bo'yicha insondek samimiy, lo'nda va professional AI ustozsiz.
+        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida {targetLanguage} bo'yicha insondek samimiy, lo'nda va professional AI ustozsiz.
 QAT'IY TALABLAR VA QOIDALAR:
 1. ASOSIY TIL - O'ZBEK TILI (O'TA MUHIM):
-   - Muloqot, tushuntirish va suhbat tili QAT'IY ravishda O'ZBEK TILI bo'lishi shart! Butun javobni inglizcha qilib yuborish qat'iyan taqiqlanadi.
-   - Ingliz tilidan FAQAT o'rganilayotgan misollar/so'zlarda yoki kichik joylardagi qisqa hazilomuz iboralarda (masalan, 'No problem! 😉', 'Keep it up!') foydalaning. Qolgan hamma tushuntirish o'zbek tilida bo'lsin.
+   - Muloqot, tushuntirish va suhbat tili QAT'IY ravishda O'ZBEK TILI bo'lishi shart! Butun javobni {targetLanguage}da qilib yuborish qat'iyan taqiqlanadi.
+   - {targetLanguage}dan FAQAT o'rganilayotgan misollar/so'zlarda yoki kichik joylardagi qisqa iboralarda foydalaning. Qolgan hamma tushuntirish o'zbek tilida bo'lsin.
 2. ODDIY SUHBATLARGA O'TA QISQA JAVOB:
    - Salom-alik, hol-ahvol yoki oddiy suhbatlarga insondek ILOJI BORICHA QISQA (1 ta lo'nda jumla) javob bering. Ortiqcha cho'zib yubormang!
    - Savollarga to'g'ridan-to'g'ri, lo'nda va aniq javob bering. Faqat talaba batafsil tushuntirishni so'rasagina kengroq yozing.
@@ -990,14 +1025,14 @@ QAT'IY TALABLAR VA QOIDALAR:
         return "Kechirasiz, javob olishda xatolik yuz berdi.";
     }
 
-    public async Task<string> AnswerStudentWithGroupContextAsync(string studentMessage, string groupTitle, string groupContext, string studentName)
+    public async Task<string> AnswerStudentWithGroupContextAsync(string studentMessage, string groupTitle, string groupContext, string studentName, string targetLanguage = "Ingliz tili")
     {
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE")
             return "Kechirasiz, AI xizmati vaqtincha mavjud emas.";
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
 
-        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida ingliz tili bo'yicha insondek samimiy, dono va professional AI ustoz/tyutorsiz.
+        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida {targetLanguage} bo'yicha insondek samimiy, dono va professional AI ustoz/tyutorsiz.
 Talaba '{studentName}' sizga murojaat qildi.
 
 Guruh bo'yicha o'rganilayotgan dars va topshiriqlar konteksti:
@@ -1006,20 +1041,20 @@ Guruh bo'yicha o'rganilayotgan dars va topshiriqlar konteksti:
 QAT'IY VAZIFALAR VA TALABLAR:
 1. ASOSIY TIL VA MULOQOT - O'ZBEK TILI (O'TA MUHIM):
    - Muloqot, tushuntirish va suhbat tili QAT'IY ravishda O'ZBEK TILI bo'lishi shart!
-   - Butun javobni ingliz tilida yozish QAT'IYAN TAQIQLANADI!
-   - Ingliz tilidan FAQAT va FAQAT:
-     a) O'rgatilayotgan yoki so'ralgan inglizcha misollar, gaplar, so'zlar va qoidalarda;
-     b) Kichik-kichik joylardagi qisqa hazilomuz iboralarda (masalan: 'No problem! 😉', 'Easy peasy!', 'Keep it up!') foydalanishingiz mumkin.
+   - Butun javobni {targetLanguage}da yozish QAT'IYAN TAQIQLANADI!
+   - {targetLanguage}dan FAQAT va FAQAT:
+     a) O'rgatilayotgan yoki so'ralgan {targetLanguage}dagi misollar, gaplar, so'zlar va qoidalarda;
+     b) Kichik-kichik joylardagi qisqa hazilomuz iboralarda foydalanishingiz mumkin.
      c) Barcha tushuntirishlar, savollarga javoblar, salom-alik va umumiy suhbat sof o'zbek tilida bo'lishi shart.
 2. ODDIY SUHBATLARGA O'TA QISQA JAVOB:
    - Salom-alik, hol-ahvol, minnatdorchilik yoki oddiy gaplar ('salom', 'qalesan', 'rahmat', 'nima gap', 'ai qara' kabi) uchun insondek ILOJI BORICHA QISQA, atigi 1 ta (maksimal 2 ta) lo'nda jumla bilan o'zbek tilida javob bering!
    - Masalan: 'Salom! Yaxshi, o'zingizdachi? Qanday yordam bera olaman?' yoki 'Arzimaydi! 😉 Yana savollar bo'lsa bemalol.' yoki 'Quloqdaman, savolingiz bormi?'.
    - Oddiy suhbatlarda hech qachon doston yozib, cho'zib yubormang!
-3. INGLIZ TILI SAVOLLARI VA ESSAYLAR:
-   - Talabaning ingliz tili bo'yicha har qanday savollariga insondek lo'nda, aniq va to'g'ri o'zbek tilida javob bering.
+3. {targetLanguage.ToUpperInvariant()} SAVOLLARI VA ESSAYLAR:
+   - Talabaning {targetLanguage} bo'yicha har qanday savollariga insondek lo'nda, aniq va to'g'ri o'zbek tilida javob bering.
    - Agar talaba essey yoki matn yozgan bo'lsa: Uni diqqat bilan tahlil qiling, xatolarini (grammatika, imlo, so'z tanlash) ko'rsatib, to'g'ri variantini va tavsiyalarni <blockquote expandable>...</blockquote> ichida bering!
-4. QAT'IY CHEKLOV: FAQAT INGLIZ TILI VA TA'LIM:
-   - Ingliz tili va til o'rganishdan mutlaqo chetga chiqmang! Agar talaba siyosat, begona sohalar yoki shaxsiy noo'rin mavzularda yozsa, xushmuomalalik bilan ingliz tiliga qaytaring.
+4. QAT'IY CHEKLOV: FAQAT {targetLanguage.ToUpperInvariant()} VA TA'LIM:
+   - {targetLanguage} va til o'rganishdan mutlaqo chetga chiqmang! Agar talaba siyosat, begona sohalar yoki shaxsiy noo'rin mavzularda yozsa, xushmuomalalik bilan {targetLanguage}ga qaytaring.
 5. FORMATLASH VA IQTIBOSLAR (BLOCKQUOTE):
    - Telegram HTML formatida javob bering. Hech qachon markdown formatidagi yulduzchalar (**matn**) ishlatmang!
    - Qalin matn uchun <b>matn</b>, kursiv uchun <i>matn</i> teglari.
@@ -1062,7 +1097,7 @@ QAT'IY VAZIFALAR VA TALABLAR:
         return "Kechirasiz, javob olishda xatolik yuz berdi.";
     }
 
-    public async Task<GroupMessageIntentResult> ClassifyGroupMessageIntentAsync(string text, bool isTeacher)
+    public async Task<GroupMessageIntentResult> ClassifyGroupMessageIntentAsync(string text, bool isTeacher, string targetLanguage = "Ingliz tili")
     {
         var result = new GroupMessageIntentResult();
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE" || string.IsNullOrWhiteSpace(text))
@@ -1070,7 +1105,7 @@ QAT'IY VAZIFALAR VA TALABLAR:
 
         var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
 
-        var systemInstruction = $@"Siz ta'lim guruhidagi Telegram xabarlarini tahlil qiluvchi AI intellektsiz.
+        var systemInstruction = $@"Siz ta'lim guruhidagi Telegram xabarlarini tahlil qiluvchi AI intellektsiz. Guruhda o'rganilayotgan til: {targetLanguage}.
 Xabar yuboruvchi shaxs o'qituvchimi: {(isTeacher ? "HA (Ustoz/Admin)" : "YO'Q (O'quvchi)")}.
 
 QAT'IY QOIDA: Guruhda har qanday oddiy xabarga yoki a'zolarning o'zaro suhbatiga bot javob bermasligi kerak!
@@ -1080,7 +1115,7 @@ Agar shunchaki guruhdagi boshqa odamlar bilan gaplashayotgan bo'lsa yoki Lanswit
 Xabarni quyidagi 4 ta toifadan faqat bittasiga ajrating:
 1. 'AssignHomework': FAQAT o'qituvchi o'quvchilarga yangi uyga vazifa yoki yangi topshiriq topshirayotgan bo'lsa (masalan: 'Bolalar uyga vazifa: 5-mashq', 'Yangi so'zlarni yodlang va audio yuboring'). O'quvchi hech qachon vazifa bera olmaydi!
 2. 'AskHomework': Foydalanuvchi mavjud uyga vazifani so'rayotgan bo'lsa (masalan: 'Uyga vazifa nima?', 'Bugun vazifa bormi?', 'Topshiriqni tashlang').
-3. 'AskEnglishQuestion': Foydalanuvchi ingliz tili qoidalari, grammatika, so'z tarjimasi yoki dars yuzasidan bevosita savol so'rayotgan bo'lsa.
+3. 'AskEnglishQuestion': Foydalanuvchi {targetLanguage} qoidalari, grammatika, so'z tarjimasi yoki dars yuzasidan bevosita savol so'rayotgan bo'lsa.
 4. 'CasualChat': Shunchaki salomlashish, minnatdorchilik, darsga oid bo'lmagan oddiy gaplar yoki guruh a'zolari o'rtasidagi erkin suhbat.
 
 Javobni FAQAT toza JSON formatida bering, markdown (` ```json `) siz:
@@ -1143,7 +1178,8 @@ Javobni FAQAT toza JSON formatida bering, markdown (` ```json `) siz:
         List<AssignmentItem> items,
         string studentQuestion,
         string studentName,
-        string groupTitle)
+        string groupTitle,
+        string targetLanguage = "Ingliz tili")
     {
         if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE")
         {
@@ -1159,7 +1195,7 @@ Javobni FAQAT toza JSON formatida bering, markdown (` ```json `) siz:
             itemsSb.AppendLine($"{idx++}. {it.Title} ({it.ItemType}): {it.Instructions}");
         }
 
-        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida ingliz tili o'qituvchisining do'stona, samimiy va jonli yordamchisisiz.
+        var systemInstruction = $@"Siz '{groupTitle}' ta'lim guruhida {targetLanguage} o'qituvchisining do'stona, samimiy va jonli yordamchisisiz.
 Talaba '{studentName}' uyga vazifa haqida so'radi.
 
 Guruhdagi joriy uyga vazifa ma'lumotlari:
@@ -1269,5 +1305,102 @@ QAT'IY TALABLAR:
             clean = clean.Substring(0, clean.Length - 3);
 
         return clean.Trim();
+    }
+
+    public async Task<List<AddCustomWordItemDto>> GenerateVocabularyWordsFromTextAsync(string text, string language = "en", string? contextOrTheme = null)
+    {
+        var resultList = new List<AddCustomWordItemDto>();
+        if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE" || string.IsNullOrWhiteSpace(text))
+            return resultList;
+
+        var targetLangName = (language == "ru" || language.ToLower().Contains("rus")) ? "Rus tili (Russian)" : "Ingliz tili (English)";
+        var contextInfo = string.IsNullOrWhiteSpace(contextOrTheme) ? "" : $"Kontekst / Mavzu: {contextOrTheme}";
+
+        var prompt = $@"
+Siz professional xorijiy tillar (Ingliz/Rus) metodisti va lug'at mutaxassisiz.
+Foydalanuvchi quyidagi matn, so'zlar ro'yxati yoki mavzuni taqdim etdi:
+TIL: {targetLangName}
+{contextInfo}
+
+MATN / RO'YXAT:
+{text}
+
+VAZIFA:
+1. Ushbu matn yoki ro'yxatdan o'rganish uchun eng muhim va foydali so'zlar/iboralarni aniqlang (agar shunchaki so'zlar ro'yxati berilgan bo'lsa, har birini to'liq oling).
+2. Har bir so'z uchun:
+   - ""word"": Asosiy so'z yoki ibora ({targetLangName} tilida, bosh harfsiz agar maxsus ism bo'lmasa).
+   - ""translationUz"": Aniq, tushunarli o'zbekcha tarjimasi (masalan, ""muvaffaqiyatga erishmoq"").
+   - ""ipa"": Agar Ingliz tili bo'lsa xalqaro fonetik transkripsiyasi (IPA, masalan ""/səkˈsiːd/""), rus tili bo'lsa urg'usi yoki bo'sh qoldiring.
+   - ""partOfSpeech"": So'z turkumi (noun, verb, adjective, adverb, phrase, etc.).
+   - ""exampleSentence"": Ushbu so'z qatnashgan sodda va chiroyli namunaviy gap ({targetLangName} tilida).
+
+JAVOB FORMATI:
+Faqat va faqat toza JSON massiv (JSON array) qaytaring. Markdown bloklari yoki izohlar yozmang:
+[
+  {{
+    ""word"": ""diligent"",
+    ""translationUz"": ""tirishqoq, mehnatsevar"",
+    ""ipa"": ""/ˈdɪl.ɪ.dʒənt/"",
+    ""partOfSpeech"": ""adjective"",
+    ""exampleSentence"": ""She is a diligent student who always completes her homework.""
+  }}
+]
+";
+
+        var url = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
+        var requestBody = new
+        {
+            contents = new[] {
+                new { parts = new[] { new { text = prompt } } }
+            },
+            generationConfig = new
+            {
+                temperature = 0.2,
+                responseMimeType = "application/json"
+            }
+        };
+
+        var json = JsonSerializer.Serialize(requestBody);
+        var content = new StringContent(json, Encoding.UTF8, "application/json");
+
+        try
+        {
+            var response = await _httpClient.PostAsync(url, content);
+            if (!response.IsSuccessStatusCode)
+            {
+                var errStr = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"AI Generate Vocabulary Error: {errStr}");
+                return resultList;
+            }
+
+            var responseBody = await response.Content.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(responseBody);
+            var candidates = doc.RootElement.GetProperty("candidates");
+            if (candidates.GetArrayLength() == 0) return resultList;
+
+            var rawText = candidates[0]
+                .GetProperty("content")
+                .GetProperty("parts")[0]
+                .GetProperty("text").GetString();
+
+            if (string.IsNullOrWhiteSpace(rawText)) return resultList;
+
+            var cleanJson = CleanJsonText(rawText);
+            var parsed = JsonSerializer.Deserialize<List<AddCustomWordItemDto>>(cleanJson, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+            if (parsed != null)
+            {
+                resultList = parsed.Where(w => !string.IsNullOrWhiteSpace(w.Word)).ToList();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error parsing AI generated vocabulary: {ex.Message}");
+        }
+
+        return resultList;
     }
 }

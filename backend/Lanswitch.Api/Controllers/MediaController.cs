@@ -25,10 +25,10 @@ public class MediaController : ControllerBase
 
         var query = context.Medias.Include(m => m.Categories).AsQueryable();
 
-        // Non-admin users can only see media that has at least one category assigned
+        // Non-admin users can only see media that is published and has at least one category assigned
         if (!isAdmin)
         {
-            query = query.Where(m => m.Categories.Any());
+            query = query.Where(m => m.IsPublished && m.Categories.Any());
         }
 
         var mediaList = await query
@@ -44,6 +44,7 @@ public class MediaController : ControllerBase
                 m.DurationalMinutes,
                 m.IsFilm,
                 m.ViewsCount,
+                m.IsPublished,
                 EpisodeCount = m.Episodes.Count()
             })
             .ToListAsync();
@@ -108,7 +109,17 @@ public class MediaController : ControllerBase
         return Ok(new { message = "Media deleted successfully" });
     }
 
-    public record CreateMediaRequest(string Title, string Description, bool IsFilm, string ThumbnailUrl, long? LanguageId, string? Level, System.Collections.Generic.List<long>? CategoryIds, string? VideoUrl = null);
+    public record CreateMediaRequest(
+        string Title, 
+        string Description, 
+        bool IsFilm, 
+        string ThumbnailUrl, 
+        long? LanguageId, 
+        string? Level, 
+        System.Collections.Generic.List<long>? CategoryIds, 
+        string? VideoUrl = null,
+        bool? IsPublished = false
+    );
 
     [HttpPost]
     [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
@@ -122,7 +133,8 @@ public class MediaController : ControllerBase
             ThumbnailUrl = string.IsNullOrWhiteSpace(request.ThumbnailUrl) ? "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?q=80&w=3540&auto=format&fit=crop" : request.ThumbnailUrl,
             LanguageId = request.LanguageId ?? 2,
             Level = request.Level ?? "A1",
-            VideoUrl = request.VideoUrl ?? ""
+            VideoUrl = request.VideoUrl ?? "",
+            IsPublished = request.IsPublished ?? false
         };
 
         if (request.CategoryIds != null && request.CategoryIds.Any())
@@ -141,6 +153,32 @@ public class MediaController : ControllerBase
         await context.SaveChangesAsync();
 
         return Ok(newMedia);
+    }
+
+    [HttpPost("{id}/publish")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+    public async Task<IActionResult> PublishMedia(long id, [FromServices] AppDbContext context)
+    {
+        var media = await context.Medias.FindAsync(id);
+        if (media == null) return NotFound();
+
+        media.IsPublished = true;
+        await context.SaveChangesAsync();
+
+        return Ok(new { message = "Media muvaffaqiyatli tizimga yuklandi (e'lon qilindi)", isPublished = true });
+    }
+
+    [HttpPost("{id}/unpublish")]
+    [Microsoft.AspNetCore.Authorization.Authorize(Roles = "Admin")]
+    public async Task<IActionResult> UnpublishMedia(long id, [FromServices] AppDbContext context)
+    {
+        var media = await context.Medias.FindAsync(id);
+        if (media == null) return NotFound();
+
+        media.IsPublished = false;
+        await context.SaveChangesAsync();
+
+        return Ok(new { message = "Media tizimdan yashirildi (qoralama)", isPublished = false });
     }
 
     [HttpPut("{id}/toggle-type")]
@@ -234,6 +272,7 @@ public class MediaController : ControllerBase
             media.IsFilm,
             media.DurationalMinutes,
             media.ViewsCount,
+            media.IsPublished,
             LikesCount = likesCount,
             DislikesCount = dislikesCount,
             UserHasLiked = userLike != null && !userLike.IsDislike,

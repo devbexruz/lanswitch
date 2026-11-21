@@ -47,6 +47,8 @@ public class TelegramBotAppService : ITelegramBotAppService
     private readonly IGenericRepository<Language> _languageRepository;
     private readonly IConfiguration _configuration;
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (string Url, long UserId, DateTime CreatedAt)> _pendingUrlDownloads = new();
+
     public TelegramBotAppService(
         ITelegramBotClient botClient,
         IMTProtoClient mtClient,
@@ -105,6 +107,19 @@ public class TelegramBotAppService : ITelegramBotAppService
 
         if (update.Type == UpdateType.CallbackQuery)
         {
+            var cbFrom = update.CallbackQuery!.From;
+            var cbUser = cbFrom != null ? await _userRepository.GetByTelegramIdAsync(cbFrom.Id.ToString()) : null;
+            if (cbUser != null && cbUser.IsBlocked && !cbUser.IsAdmin)
+            {
+                try
+                {
+                    await _botClient.AnswerCallbackQuery(update.CallbackQuery.Id,
+                        $"⛔️ Hisobingiz bloklangan. Sabab: {cbUser.BlockReason}" is var alertText && alertText.Length > 195 ? alertText[..195] + "…" : $"⛔️ Hisobingiz bloklangan. Sabab: {cbUser.BlockReason}", showAlert: true);
+                }
+                catch { }
+                return;
+            }
+
             await HandleCallbackQueryAsync(update.CallbackQuery!);
             return;
         }
@@ -113,6 +128,21 @@ public class TelegramBotAppService : ITelegramBotAppService
         
         var chatId = message.Chat.Id;
         var user = await GetOrCreateUserAsync(message.From);
+
+        // Admin tomonidan bloklangan foydalanuvchi: shaxsiy chatda ogohlantiramiz, guruhda e'tiborsiz qoldiramiz
+        if (user.IsBlocked && !user.IsAdmin)
+        {
+            if (message.Chat.Type == ChatType.Private)
+            {
+                await _botClient.SendMessage(chatId,
+                    "⛔️ <b>Hisobingiz bloklangan</b>\n\n" +
+                    $"<b>Sabab:</b> {System.Net.WebUtility.HtmlEncode(user.BlockReason ?? "ko'rsatilmagan")}\n\n" +
+                    "Agar bu xato deb hisoblasangiz, administrator bilan bog'laning.",
+                    parseMode: ParseMode.Html);
+            }
+            return;
+        }
+
         var state = _stateManager.GetState(chatId);
 
         // Guruh xabarlarini qayta ishlash (Group va Supergroup)
@@ -318,6 +348,37 @@ public class TelegramBotAppService : ITelegramBotAppService
                 if (user.IsAdmin) await ShowAdminMenuAsync(chatId, user);
                 else await _botClient.SendMessage(chatId, "❌ <b>Sizda adminlik huquqlari mavjud emas.</b>", parseMode: ParseMode.Html);
                 return;
+            }
+
+            // Havolani aniqlash va Cloudflare R2 ga yuklash taklifini berish (Private chat)
+            if (message.Chat.Type == ChatType.Private && !message.Text.StartsWith("/"))
+            {
+                var match = System.Text.RegularExpressions.Regex.Match(
+                    message.Text.Trim(),
+                    @"https?://[^\s]+",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase
+                );
+
+                if (match.Success)
+                {
+                    var targetUrl = match.Value.Trim();
+                    if (Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) &&
+                        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps))
+                    {
+                        if (user.IsAdmin)
+                        {
+                            await PromptUrlDownloadAsync(chatId, targetUrl, user);
+                            return;
+                        }
+                        else
+                        {
+                            await _botClient.SendMessage(chatId,
+                                "ℹ️ <b>Havolalarni Cloudflare R2 bulutiga yuklash faqat administratorlar uchun mavjud.</b>\n\nAgar admin hisobiga ega bo'lsangiz, /admin yoki /make_me_admin buyrug'ini yuboring.",
+                                parseMode: ParseMode.Html);
+                            return;
+                        }
+                    }
+                }
             }
         }
 
@@ -1408,6 +1469,62 @@ public class TelegramBotAppService : ITelegramBotAppService
         var data = callbackQuery.Data;
         
         var user = await GetOrCreateUserAsync(callbackQuery.From);
+
+        // Havolani Cloudflare R2 ga yuklashni bekor qilish
+        if (data != null && data.StartsWith("dl_no:"))
+        {
+            var linkId = data["dl_no:".Length..];
+            _pendingUrlDownloads.TryRemove(linkId, out _);
+
+            try { await _botClient.AnswerCallbackQuery(callbackQuery.Id, "Bekor qilindi"); } catch { }
+
+            try
+            {
+                await _botClient.EditMessageText(
+                    chatId: chatId,
+                    messageId: callbackQuery.Message!.MessageId,
+                    text: "❌ <b>Yuklash bekor qilindi.</b>\nFayl Cloudflare R2 ga yuklanmadi.",
+                    parseMode: ParseMode.Html
+                );
+            }
+            catch { }
+            return;
+        }
+
+        // Havolani Cloudflare R2 ga yuklashni tasdiqlash
+        if (data != null && data.StartsWith("dl_ok:"))
+        {
+            var linkId = data["dl_ok:".Length..];
+            if (!_pendingUrlDownloads.TryRemove(linkId, out var item))
+            {
+                try { await _botClient.AnswerCallbackQuery(callbackQuery.Id, "Havola eskirgan yoki topilmadi!", showAlert: true); } catch { }
+                return;
+            }
+
+            try { await _botClient.AnswerCallbackQuery(callbackQuery.Id, "Yuklash boshlanmoqda..."); } catch { }
+
+            int statusMsgId = callbackQuery.Message!.MessageId;
+            try
+            {
+                await _botClient.EditMessageText(
+                    chatId: chatId,
+                    messageId: statusMsgId,
+                    text: $"⏳ <b>Fayl yuklab olinmoqda va Cloudflare R2 ga saqlanmoqda...</b>\n\n" +
+                          $"🔗 <code>{System.Net.WebUtility.HtmlEncode(item.Url)}</code>\n\n" +
+                          $"<i>Iltimos kuting, katta hajmdagi videolar biroz vaqt olishi mumkin...</i>",
+                    parseMode: ParseMode.Html
+                );
+            }
+            catch { }
+
+            // Orqa fonda yuklash vazifasi
+            _ = Task.Run(async () =>
+            {
+                await ExecuteDownloadAndUploadToCloudflareAsync(chatId, statusMsgId, item.Url);
+            });
+
+            return;
+        }
 
         // Boshlang'ich tanlov: Student yoki O'qituvchi
         if (data != null && data.StartsWith("init_role:"))
@@ -3428,5 +3545,231 @@ public class TelegramBotAppService : ITelegramBotAppService
         }
         var denominator = MathF.Sqrt(magnitudeA) * MathF.Sqrt(magnitudeB);
         return denominator == 0 ? 0 : dotProduct / denominator;
+    }
+
+    private async Task PromptUrlDownloadAsync(long chatId, string targetUrl, Lanswitch.Domain.Entities.User user)
+    {
+        // Clean up expired items older than 2 hours
+        var cutoff = DateTime.UtcNow.AddHours(-2);
+        foreach (var pair in _pendingUrlDownloads)
+        {
+            if (pair.Value.CreatedAt < cutoff)
+            {
+                _pendingUrlDownloads.TryRemove(pair.Key, out _);
+            }
+        }
+
+        var linkId = Guid.NewGuid().ToString("N")[..8];
+        _pendingUrlDownloads[linkId] = (targetUrl, user.Id, DateTime.UtcNow);
+
+        var keyboard = new InlineKeyboardMarkup(new[]
+        {
+            new[]
+            {
+                InlineKeyboardButton.WithCallbackData("✅ Yukla", $"dl_ok:{linkId}"),
+                InlineKeyboardButton.WithCallbackData("❌ Yo'q", $"dl_no:{linkId}")
+            }
+        });
+
+        await _botClient.SendMessage(
+            chatId: chatId,
+            text: $"📥 <b>Havola aniqlandi:</b>\n" +
+                  $"<code>{System.Net.WebUtility.HtmlEncode(targetUrl)}</code>\n\n" +
+                  $"❓ <i>Ushbu havoladagi faylni yuklab olib, Cloudflare R2 bulutiga saqlaymi?</i>",
+            parseMode: ParseMode.Html,
+            replyMarkup: keyboard
+        );
+    }
+
+    private async Task ExecuteDownloadAndUploadToCloudflareAsync(long chatId, int statusMessageId, string targetUrl)
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "lanswitch_downloads");
+        if (!Directory.Exists(tempDir)) Directory.CreateDirectory(tempDir);
+
+        var tempBase = Path.Combine(tempDir, Guid.NewGuid().ToString("N"));
+        string? downloadedFilePath = null;
+
+        try
+        {
+            // 1. Agar video striming saytlaridan bo'lsa (YouTube, Vimeo va h.k.), yt-dlp orqali sinab ko'ramiz
+            bool isWebVideo = targetUrl.Contains("youtube.com") || targetUrl.Contains("youtu.be") || 
+                              targetUrl.Contains("vimeo.com") || targetUrl.Contains("tiktok.com") ||
+                              targetUrl.Contains("instagram.com") || targetUrl.Contains("twitter.com") ||
+                              targetUrl.Contains("x.com");
+
+            if (isWebVideo)
+            {
+                try
+                {
+                    var outputTemplate = $"{tempBase}.%(ext)s";
+                    var psi = new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = "yt-dlp",
+                        Arguments = $"-f \"bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best\" --no-playlist -o \"{outputTemplate}\" \"{targetUrl}\"",
+                        RedirectStandardOutput = true,
+                        RedirectStandardError = true,
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+
+                    using var proc = System.Diagnostics.Process.Start(psi);
+                    if (proc != null)
+                    {
+                        await proc.WaitForExitAsync();
+                        var matchingFiles = Directory.GetFiles(tempDir, $"{Path.GetFileName(tempBase)}.*");
+                        if (matchingFiles.Length > 0 && proc.ExitCode == 0)
+                        {
+                            downloadedFilePath = matchingFiles[0];
+                        }
+                    }
+                }
+                catch (Exception ytEx)
+                {
+                    Console.WriteLine($"yt-dlp download attempt error: {ytEx.Message}");
+                }
+            }
+
+            // 2. To'g'ridan-to'g'ri HTTP/HTTPS oqimi orqali yuklab olish (Direct CDN / File link)
+            if (string.IsNullOrEmpty(downloadedFilePath) || !File.Exists(downloadedFilePath))
+            {
+                using var httpClient = new HttpClient { Timeout = TimeSpan.FromMinutes(45) };
+                httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                httpClient.DefaultRequestHeaders.Add("Accept", "*/*");
+
+                using var response = await httpClient.GetAsync(targetUrl, HttpCompletionOption.ResponseHeadersRead);
+                response.EnsureSuccessStatusCode();
+
+                string ext = ".mp4";
+                try
+                {
+                    var uri = new Uri(targetUrl);
+                    var pathExt = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(pathExt) && pathExt.Length is >= 3 and <= 6)
+                    {
+                        ext = pathExt;
+                    }
+                    else if (response.Content.Headers.ContentType != null)
+                    {
+                        var mediaType = response.Content.Headers.ContentType.MediaType?.ToLowerInvariant() ?? "";
+                        ext = mediaType switch
+                        {
+                            "video/mp4" => ".mp4",
+                            "video/webm" => ".webm",
+                            "video/quicktime" => ".mov",
+                            "video/x-matroska" => ".mkv",
+                            "video/x-msvideo" => ".avi",
+                            "image/jpeg" => ".jpg",
+                            "image/png" => ".png",
+                            "image/webp" => ".webp",
+                            "text/vtt" => ".vtt",
+                            "application/x-subrip" => ".srt",
+                            _ => ".mp4"
+                        };
+                    }
+                }
+                catch { }
+
+                var targetFile = $"{tempBase}{ext}";
+                using (var responseStream = await response.Content.ReadAsStreamAsync())
+                using (var fileStream = new FileStream(targetFile, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    await responseStream.CopyToAsync(fileStream);
+                }
+
+                downloadedFilePath = targetFile;
+            }
+
+            var fileInfo = new FileInfo(downloadedFilePath);
+            if (!fileInfo.Exists || fileInfo.Length == 0)
+            {
+                throw new Exception("Yuklab olingan fayl bo'sh yoki mavjud emas.");
+            }
+
+            long fileBytes = fileInfo.Length;
+            double sizeMb = fileBytes / (1024.0 * 1024.0);
+            string sizeStr = sizeMb >= 1024 ? $"{sizeMb / 1024.0:F2} GB" : $"{sizeMb:F1} MB";
+
+            var finalExt = Path.GetExtension(downloadedFilePath);
+            if (string.IsNullOrEmpty(finalExt)) finalExt = ".mp4";
+            var r2FileName = $"{Guid.NewGuid()}{finalExt}";
+
+            string r2Url;
+            using (var readStream = new FileStream(downloadedFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                r2Url = await _storageService.UploadVideoAsync(r2FileName, readStream);
+            }
+
+            var successText =
+                $"🎉 <b>Fayl muvaffaqiyatli Cloudflare R2 ga yuklandi!</b>\n\n" +
+                $"📊 <b>Hajmi:</b> {sizeStr}\n" +
+                $"📁 <b>Fayl nomi:</b> <code>{r2FileName}</code>\n\n" +
+                $"🔗 <b>Cloudflare Havolasi (nusxalash uchun ustiga bosing):</b>\n" +
+                $"<code>{r2Url}</code>\n\n" +
+                $"💡 <i>Ushbu havoladan kino yoki epizodning Video URL manzili yoki treyleri sifatida bemalol foydalanishingiz mumkin!</i>";
+
+            var kb = new InlineKeyboardMarkup(new[]
+            {
+                new[]
+                {
+                    InlineKeyboardButton.WithUrl("🌐 Havolani ochish", r2Url)
+                }
+            });
+
+            try
+            {
+                await _botClient.EditMessageText(
+                    chatId: chatId,
+                    messageId: statusMessageId,
+                    text: successText,
+                    parseMode: ParseMode.Html,
+                    replyMarkup: kb
+                );
+            }
+            catch
+            {
+                await _botClient.SendMessage(
+                    chatId: chatId,
+                    text: successText,
+                    parseMode: ParseMode.Html,
+                    replyMarkup: kb
+                );
+            }
+        }
+        catch (Exception ex)
+        {
+            var errorText =
+                $"❌ <b>Faylni yuklashda xatolik yuz berdi:</b>\n\n" +
+                $"<code>{System.Net.WebUtility.HtmlEncode(ex.Message)}</code>\n\n" +
+                $"💡 <i>Havolaning to'g'riligini va to'g'ridan-to'g'ri faylga olib borishini tekshirib ko'ring.</i>";
+
+            try
+            {
+                await _botClient.EditMessageText(
+                    chatId: chatId,
+                    messageId: statusMessageId,
+                    text: errorText,
+                    parseMode: ParseMode.Html
+                );
+            }
+            catch
+            {
+                await _botClient.SendMessage(
+                    chatId: chatId,
+                    text: errorText,
+                    parseMode: ParseMode.Html
+                );
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (!string.IsNullOrEmpty(downloadedFilePath) && File.Exists(downloadedFilePath))
+                {
+                    File.Delete(downloadedFilePath);
+                }
+            }
+            catch { }
+        }
     }
 }

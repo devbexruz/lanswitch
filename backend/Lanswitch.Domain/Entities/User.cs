@@ -15,6 +15,12 @@ public class User : BaseEntity
     public bool IsAdmin { get; set; } = false;
     public decimal Balance { get; set; } = 0; // Foydalanuvchi hisob balansi (so'm)
     public bool HasReceivedInitialBonus { get; set; } = false; // 25,000 so'm boshlang'ich bonus berilganmi
+
+    // Admin tomonidan bloklash
+    public bool IsBlocked { get; set; } = false;
+    public string? BlockReason { get; set; }
+    public DateTime? BlockedAt { get; set; }
+    public string? BlockedBy { get; set; }
     
     // Auth Magic Link
     public string? LoginToken { get; set; }

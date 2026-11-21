@@ -42,6 +42,30 @@ public class UploadController : ControllerBase
         return Ok(new { url });
     }
 
+    [HttpPost("video")]
+    [RequestSizeLimit(150_000_000)] // 150MB limit for video trailers
+    public async Task<IActionResult> UploadVideo(IFormFile file)
+    {
+        if (file == null || file.Length == 0)
+        {
+            return BadRequest("Fayl bo'sh yoki ko'rsatilmagan.");
+        }
+
+        var allowedExtensions = new[] { ".mp4", ".mov", ".mkv", ".webm", ".avi" };
+        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+        if (!allowedExtensions.Contains(ext))
+        {
+            return BadRequest("Faqat MP4, MOV, MKV, WEBM video formatlari qabul qilinadi.");
+        }
+
+        var fileName = $"{Guid.NewGuid()}{ext}";
+
+        using var stream = file.OpenReadStream();
+        var videoUrl = await _cloudStorageService.UploadVideoAsync(fileName, stream);
+
+        return Ok(new { url = videoUrl });
+    }
+
     [HttpPost("process-telegram-video")]
     public async Task<IActionResult> ProcessTelegramVideo([FromQuery] int messageId)
     {

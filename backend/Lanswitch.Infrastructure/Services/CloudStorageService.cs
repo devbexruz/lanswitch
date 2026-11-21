@@ -34,12 +34,27 @@ public class CloudStorageService : ICloudStorageService
     public async Task<string> UploadVideoAsync(string fileName, Stream fileStream)
     {
         var s3Key = $"anime_videos/{fileName}";
+        var ext = Path.GetExtension(fileName).ToLowerInvariant();
+        var contentType = ext switch
+        {
+            ".mp4" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mkv" => "video/x-matroska",
+            ".avi" => "video/x-msvideo",
+            ".jpg" or ".jpeg" => "image/jpeg",
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            ".srt" or ".vtt" => "text/plain",
+            _ => "video/mp4"
+        };
+
         var putRequest = new PutObjectRequest
         {
             BucketName = _bucketName,
             Key = s3Key,
             InputStream = fileStream,
-            ContentType = "video/mp4",
+            ContentType = contentType,
             DisablePayloadSigning = true
         };
 

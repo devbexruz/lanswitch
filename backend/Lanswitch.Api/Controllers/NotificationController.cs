@@ -219,11 +219,14 @@ public class NotificationController : ControllerBase
             return BadRequest(new { message = "Xabar matni bo'sh bo'lishi mumkin emas!" });
         }
 
-        var keyboard = BuildKeyboard(req.Buttons);
+        bool isSubscribed = await _context.UserSubscriptions
+            .AnyAsync(s => s.UserId == userId && (s.Status == "Active" || s.IsActive) && s.EndDate > DateTime.UtcNow);
+
+        var keyboard = BuildKeyboardForUser(req.Buttons, req.MediaId, isSubscribed);
 
         try
         {
-            await SendSingleTelegramMessageAsync(adminChatId, req.MessageHtml, req.PhotoUrl, keyboard);
+            await SendSingleTelegramMessageAsync(adminChatId, req.MessageHtml, req.PhotoUrl, req.VideoUrl, keyboard);
             return Ok(new { success = true, message = "✅ Test xabari Telegramingizga yuborildi! Formatlashni tekshirib ko'ring." });
         }
         catch (ApiRequestException apiEx)
@@ -301,7 +304,12 @@ public class NotificationController : ControllerBase
             return BadRequest(new { message = "Belgilangan auditoriyada foydalanuvchilar topilmadi!" });
         }
 
-        var keyboard = BuildKeyboard(req.Buttons);
+        var allActivePremiumIds = await _context.UserSubscriptions
+            .Where(s => (s.Status == "Active" || s.IsActive) && s.EndDate > now)
+            .Select(s => s.UserId)
+            .Distinct()
+            .ToListAsync();
+        var premiumSet = new HashSet<long>(allActivePremiumIds);
 
         // Pre-validate HTML format by sending to bot itself or checking parsing
         int sentCount = 0;
@@ -318,7 +326,9 @@ public class NotificationController : ControllerBase
 
             try
             {
-                await SendSingleTelegramMessageAsync(chatId, req.MessageHtml, req.PhotoUrl, keyboard);
+                bool isSub = premiumSet.Contains(u.Id);
+                var userKeyboard = BuildKeyboardForUser(req.Buttons, req.MediaId, isSub);
+                await SendSingleTelegramMessageAsync(chatId, req.MessageHtml, req.PhotoUrl, req.VideoUrl, userKeyboard);
                 sentCount++;
             }
             catch (ApiRequestException apiEx) when (apiEx.ErrorCode == 403)
@@ -385,39 +395,72 @@ public class NotificationController : ControllerBase
         });
     }
 
-    private InlineKeyboardMarkup? BuildKeyboard(List<BroadcastInlineButtonDto>? buttons)
+    private InlineKeyboardMarkup? BuildKeyboardForUser(List<BroadcastInlineButtonDto>? buttons, long? mediaId, bool isSubscribed)
     {
-        if (buttons == null || buttons.Count == 0) return null;
-
         var rows = new List<List<InlineKeyboardButton>>();
-        foreach (var b in buttons)
-        {
-            if (string.IsNullOrWhiteSpace(b.Text) || string.IsNullOrWhiteSpace(b.Url)) continue;
-            var text = b.Text.Trim();
-            var url = b.Url.Trim();
 
-            if (url.Contains("/tma") || url.Contains("mini-app"))
+        // If mediaId is provided, add watch button at the top
+        if (mediaId.HasValue && mediaId.Value > 0)
+        {
+            string host = "lanswitch.developerlogic.uz";
+            string playerUrl = $"https://{host}/player/{mediaId.Value}";
+            string buttonText = isSubscribed ? "🎬 Ko'rish" : "🎁 Bepul ko'rish";
+
+            rows.Add(new List<InlineKeyboardButton>
             {
-                rows.Add(new List<InlineKeyboardButton>
-                {
-                    InlineKeyboardButton.WithWebApp(text, new WebAppInfo { Url = url })
-                });
-            }
-            else
+                InlineKeyboardButton.WithWebApp(buttonText, new WebAppInfo { Url = playerUrl })
+            });
+        }
+
+        // Custom buttons
+        if (buttons != null && buttons.Count > 0)
+        {
+            foreach (var b in buttons)
             {
-                rows.Add(new List<InlineKeyboardButton>
+                if (string.IsNullOrWhiteSpace(b.Text) || string.IsNullOrWhiteSpace(b.Url)) continue;
+                var text = b.Text.Trim();
+                var url = b.Url.Trim();
+
+                if (url.Contains("/tma") || url.Contains("mini-app") || url.Contains("/player/"))
                 {
-                    InlineKeyboardButton.WithUrl(text, url)
-                });
+                    rows.Add(new List<InlineKeyboardButton>
+                    {
+                        InlineKeyboardButton.WithWebApp(text, new WebAppInfo { Url = url })
+                    });
+                }
+                else
+                {
+                    rows.Add(new List<InlineKeyboardButton>
+                    {
+                        InlineKeyboardButton.WithUrl(text, url)
+                    });
+                }
             }
         }
 
         return rows.Count > 0 ? new InlineKeyboardMarkup(rows) : null;
     }
 
-    private async Task SendSingleTelegramMessageAsync(long chatId, string textHtml, string? photoUrl, InlineKeyboardMarkup? keyboard)
+    private async Task SendSingleTelegramMessageAsync(
+        long chatId, 
+        string textHtml, 
+        string? photoUrl, 
+        string? videoUrl, 
+        InlineKeyboardMarkup? keyboard)
     {
-        if (!string.IsNullOrWhiteSpace(photoUrl) && Uri.TryCreate(photoUrl, UriKind.Absolute, out var photoUri))
+        // 1. Video Trailer has highest precedence if provided
+        if (!string.IsNullOrWhiteSpace(videoUrl) && Uri.TryCreate(videoUrl, UriKind.Absolute, out var videoUri))
+        {
+            await _botClient.SendVideo(
+                chatId: chatId,
+                video: InputFile.FromUri(videoUri),
+                caption: textHtml,
+                parseMode: ParseMode.Html,
+                replyMarkup: keyboard
+            );
+        }
+        // 2. Poster / Thumbnail Photo
+        else if (!string.IsNullOrWhiteSpace(photoUrl) && Uri.TryCreate(photoUrl, UriKind.Absolute, out var photoUri))
         {
             await _botClient.SendPhoto(
                 chatId: chatId,
@@ -427,6 +470,7 @@ public class NotificationController : ControllerBase
                 replyMarkup: keyboard
             );
         }
+        // 3. Plain Text Message
         else
         {
             await _botClient.SendMessage(
@@ -456,6 +500,8 @@ public class TelegramBroadcastTestRequest
 {
     public string MessageHtml { get; set; } = null!;
     public string? PhotoUrl { get; set; }
+    public string? VideoUrl { get; set; }
+    public long? MediaId { get; set; }
     public List<BroadcastInlineButtonDto>? Buttons { get; set; }
 }
 
@@ -465,6 +511,8 @@ public class TelegramBroadcastRequest
     public List<long>? CustomUserIds { get; set; }
     public string MessageHtml { get; set; } = null!;
     public string? PhotoUrl { get; set; }
+    public string? VideoUrl { get; set; }
+    public long? MediaId { get; set; }
     public List<BroadcastInlineButtonDto>? Buttons { get; set; }
     public bool AlsoSendInApp { get; set; } = true;
     public string? InAppTitle { get; set; }

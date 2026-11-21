@@ -134,6 +134,9 @@ if (app.Environment.IsDevelopment())
 // Webhook and database seeding moved to extension method
 await app.UseTelegramWebhook(builder.Configuration);
 
+app.UseAuthentication();
+// Bloklangan foydalanuvchilarni API darajasida to'xtatish
+app.UseMiddleware<Lanswitch.Api.Middlewares.BlockedUserMiddleware>();
 app.UseAuthorization();
 app.MapControllers();
 

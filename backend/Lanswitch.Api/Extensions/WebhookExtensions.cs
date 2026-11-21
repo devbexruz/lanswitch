@@ -36,7 +36,12 @@ namespace Lanswitch.Api.Extensions
                         ALTER TABLE ""CardPaymentSettings"" ADD COLUMN IF NOT EXISTS ""InitialBonusAmount"" numeric NOT NULL DEFAULT 25000;
                         ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""HasReceivedInitialBonus"" boolean NOT NULL DEFAULT false;
                         ALTER TABLE ""Users"" ALTER COLUMN ""HasReceivedInitialBonus"" SET DEFAULT false;
+                        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""IsBlocked"" boolean NOT NULL DEFAULT false;
+                        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""BlockReason"" text;
+                        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""BlockedAt"" timestamp with time zone;
+                        ALTER TABLE ""Users"" ADD COLUMN IF NOT EXISTS ""BlockedBy"" text;
                         ALTER TABLE ""Medias"" ADD COLUMN IF NOT EXISTS ""ViewsCount"" bigint NOT NULL DEFAULT 0;
+                        ALTER TABLE ""Medias"" ADD COLUMN IF NOT EXISTS ""IsPublished"" boolean NOT NULL DEFAULT true;
                         ALTER TABLE ""CommentLikes"" ADD COLUMN IF NOT EXISTS ""IsDislike"" boolean NOT NULL DEFAULT false;
 
                         CREATE TABLE IF NOT EXISTS ""MediaLikes"" (
@@ -88,6 +93,38 @@ namespace Lanswitch.Api.Extensions
                             ""UpdatedAt"" timestamp with time zone DEFAULT CURRENT_TIMESTAMP
                         );
                         CREATE INDEX IF NOT EXISTS ""IX_GroupMessageContexts_GroupId"" ON ""GroupMessageContexts"" (""GroupId"");
+
+                        ALTER TABLE ""AssignmentItems"" ADD COLUMN IF NOT EXISTS ""TargetCustomCollectionId"" bigint;
+                        ALTER TABLE ""AssignmentItems"" ADD COLUMN IF NOT EXISTS ""IsReminderOnly"" boolean NOT NULL DEFAULT false;
+
+                        CREATE TABLE IF NOT EXISTS ""CustomVocabularyCollections"" (
+                            ""Id"" bigserial PRIMARY KEY,
+                            ""TeacherId"" bigint NOT NULL,
+                            ""Title"" text NOT NULL,
+                            ""Description"" text,
+                            ""LanguageId"" bigint NOT NULL DEFAULT 2,
+                            ""TargetScope"" character varying(32) NOT NULL DEFAULT 'AllStudents',
+                            ""TargetGroupId"" bigint,
+                            ""WordsCount"" integer NOT NULL DEFAULT 0,
+                            ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            ""UpdatedAt"" timestamp with time zone DEFAULT CURRENT_TIMESTAMP
+                        );
+
+                        CREATE TABLE IF NOT EXISTS ""CustomVocabularyWords"" (
+                            ""Id"" bigserial PRIMARY KEY,
+                            ""CollectionId"" bigint NOT NULL,
+                            ""Word"" text NOT NULL,
+                            ""TranslationUz"" text NOT NULL,
+                            ""Ipa"" text,
+                            ""PartOfSpeech"" text,
+                            ""ExampleSentence"" text,
+                            ""CreatedAt"" timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                            ""UpdatedAt"" timestamp with time zone DEFAULT CURRENT_TIMESTAMP
+                        );
+
+                        CREATE INDEX IF NOT EXISTS ""IX_CustomVocabularyCollections_TeacherId"" ON ""CustomVocabularyCollections"" (""TeacherId"");
+                        CREATE INDEX IF NOT EXISTS ""IX_CustomVocabularyCollections_TargetGroupId"" ON ""CustomVocabularyCollections"" (""TargetGroupId"");
+                        CREATE INDEX IF NOT EXISTS ""IX_CustomVocabularyWords_CollectionId"" ON ""CustomVocabularyWords"" (""CollectionId"");
                     ");
                 }
                 catch (Exception rawEx)
