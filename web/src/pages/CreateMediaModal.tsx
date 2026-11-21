@@ -72,7 +72,8 @@ const CreateMediaModal: React.FC<CreateMediaModalProps> = ({ onClose, onCreated 
           thumbnailUrl,
           videoUrl: videoUrl.trim() || null,
           languageId,
-          level
+          level,
+          isPublished: false
         })
       });
 

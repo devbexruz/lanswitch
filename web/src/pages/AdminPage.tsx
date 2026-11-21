@@ -3,11 +3,13 @@ import './AdminPage.css';
 import { useAuth } from '../context/AuthContext';
 import AdminMediaEditModal from './AdminMediaEditModal';
 import CreateMediaModal from './CreateMediaModal';
+import PublishMediaModal from './PublishMediaModal';
 import ReactMarkdown from 'react-markdown';
 import { 
   Send, Megaphone, Archive, Trash2, Bold, Italic, Underline, Strikethrough, 
   Code, Quote, Link2, Eye, RefreshCw, AlertTriangle, Sparkles, Plus, 
-  ExternalLink, Copy, Search, Film, Users, CreditCard, FolderTree, BookOpen
+  ExternalLink, Copy, Search, Film, Users, CreditCard, FolderTree, BookOpen,
+  Ban, AlertOctagon, ArrowRight, ShieldAlert, Unlock
 } from 'lucide-react';
 
 const AdminPage: React.FC = () => {
@@ -56,6 +58,10 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
 <i>Boshlash uchun quyidagi tugmani bosing 👇</i>`
   );
   const [broadcastPhotoUrl, setBroadcastPhotoUrl] = useState<string>('');
+  const [broadcastVideoUrl, setBroadcastVideoUrl] = useState<string>('');
+  const [broadcastMediaId, setBroadcastMediaId] = useState<number | null>(null);
+  const [uploadingBroadcastVideo, setUploadingBroadcastVideo] = useState<boolean>(false);
+  const [publishingMedia, setPublishingMedia] = useState<any>(null);
   const [broadcastButtons, setBroadcastButtons] = useState<Array<{ text: string; url: string }>>([
     { text: '📱 Platformaga kirish (Mini App)', url: 'https://lanswitch.developerlogic.uz/tma' },
     { text: '⭐ Imkoniyatlar va Tariflar', url: 'https://t.me/lanswitchbot?start=premium' }
@@ -138,6 +144,25 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
   const [notifMessage, setNotifMessage] = useState('');
   const [sendingNotif, setSendingNotif] = useState(false);
 
+  // User Filter & Action Modals State
+  const [userFilterTab, setUserFilterTab] = useState<'all' | 'active' | 'blocked' | 'teachers' | 'students' | 'admins'>('all');
+
+  // Block Modal
+  const [blockingUser, setBlockingUser] = useState<any | null>(null);
+  const [blockReason, setBlockReason] = useState<string>('');
+  const [blockNotifyTelegram, setBlockNotifyTelegram] = useState<boolean>(true);
+  const [submittingBlock, setSubmittingBlock] = useState<boolean>(false);
+
+  // Unblock Confirmation Modal
+  const [unblockingUser, setUnblockingUser] = useState<any | null>(null);
+  const [submittingUnblock, setSubmittingUnblock] = useState<boolean>(false);
+
+  // Two-Step Delete Modal
+  const [deletingUser, setDeletingUser] = useState<any | null>(null);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
+  const [deleteConfirmText, setDeleteConfirmText] = useState<string>('');
+  const [submittingDelete, setSubmittingDelete] = useState<boolean>(false);
+
   useEffect(() => {
     let isMounted = true;
     const init = async () => {
@@ -209,6 +234,8 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
         body: JSON.stringify({
           messageHtml: broadcastMessageHtml,
           photoUrl: broadcastPhotoUrl || null,
+          videoUrl: broadcastVideoUrl || null,
+          mediaId: broadcastMediaId || null,
           buttons: broadcastButtons.filter(b => b.text.trim() && b.url.trim())
         })
       });
@@ -241,6 +268,8 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
           target: broadcastTarget,
           messageHtml: broadcastMessageHtml,
           photoUrl: broadcastPhotoUrl || null,
+          videoUrl: broadcastVideoUrl || null,
+          mediaId: broadcastMediaId || null,
           buttons: broadcastButtons.filter(b => b.text.trim() && b.url.trim()),
           alsoSendInApp: broadcastAlsoInApp,
           inAppTitle: broadcastInAppTitle
@@ -715,16 +744,118 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
   const fetchUsers = async () => {
     setLoadingUsers(true);
     try {
-      const res = await fetch('/api/users', {
-        headers: { 'Authorization': `Bearer ${localStorage.getItem('token')}` }
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const res = await fetch('/api/admin/users', {
+        headers: { ...(token ? { 'Authorization': `Bearer ${token}` } : {}) }
       });
       if (res.ok) {
         setUsersList(await res.json());
+      } else {
+        const fallback = await fetch('/api/users');
+        if (fallback.ok) setUsersList(await fallback.json());
       }
     } catch (e) {
       console.error(e);
     } finally {
       setLoadingUsers(false);
+    }
+  };
+
+  const handleBlockUser = async () => {
+    if (!blockingUser) return;
+    const reason = blockReason.trim();
+    if (!reason || reason.length < 3) {
+      alert("Iltimos, bloklash sababini yozing (kamida 3 ta belgi)!");
+      return;
+    }
+    setSubmittingBlock(true);
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const res = await fetch(`/api/admin/users/${blockingUser.id}/block`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ reason, notifyUser: blockNotifyTelegram })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("✅ Foydalanuvchi muvaffaqiyatli bloklandi!");
+        setBlockingUser(null);
+        setBlockReason('');
+        fetchUsers();
+      } else {
+        alert("❌ Xatolik: " + (data.message || 'Bloklab bo\'lmadi'));
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Server bilan aloqada xatolik yuz berdi.");
+    } finally {
+      setSubmittingBlock(false);
+    }
+  };
+
+  const handleUnblockUser = async () => {
+    if (!unblockingUser) return;
+    setSubmittingUnblock(true);
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const res = await fetch(`/api/admin/users/${unblockingUser.id}/unblock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        }
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert("✅ Foydalanuvchi muvaffaqiyatli blokdan chiqarildi!");
+        setUnblockingUser(null);
+        fetchUsers();
+      } else {
+        alert("❌ Xatolik: " + (data.message || 'Blokdan chiqarib bo\'lmadi'));
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Server bilan aloqada xatolik yuz berdi.");
+    } finally {
+      setSubmittingUnblock(false);
+    }
+  };
+
+  const handleDeleteUser = async () => {
+    if (!deletingUser) return;
+    if (deleteConfirmText.trim() !== "O'CHIRISH") {
+      alert("Tasdiqlash uchun bosh harflar bilan O'CHIRISH deb yozishingiz shart!");
+      return;
+    }
+    setSubmittingDelete(true);
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const res = await fetch(`/api/admin/users/${deletingUser.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+        },
+        body: JSON.stringify({ confirmText: "O'CHIRISH" })
+      });
+      const data = await res.json();
+      if (res.ok) {
+        alert(data.message || "✅ Foydalanuvchi va unga tegishli barcha ma'lumotlar butunlay o'chirildi!");
+        setDeletingUser(null);
+        setDeleteStep(1);
+        setDeleteConfirmText('');
+        fetchUsers();
+      } else {
+        alert("❌ Xatolik: " + (data.message || "Foydalanuvchini o'chirib bo'lmadi"));
+      }
+    } catch (err) {
+      console.error(err);
+      alert("Server bilan aloqada xatolik yuz berdi.");
+    } finally {
+      setSubmittingDelete(false);
     }
   };
 
@@ -875,12 +1006,22 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
 
   // Filtered Users List
   const filteredUsersList = usersList.filter((u) => {
+    // 1. Tab filter
+    if (userFilterTab === 'active' && u.isBlocked) return false;
+    if (userFilterTab === 'blocked' && !u.isBlocked) return false;
+    if (userFilterTab === 'teachers' && u.role !== 'Teacher') return false;
+    if (userFilterTab === 'students' && u.role !== 'Student') return false;
+    if (userFilterTab === 'admins' && !u.isAdmin) return false;
+
+    // 2. Search query filter
     if (!userSearchQuery.trim()) return true;
     const q = userSearchQuery.trim().toLowerCase();
     const nameMatch = (u.fullName || '').toLowerCase().includes(q);
     const tgMatch = (u.telegramId?.toString() || '').includes(q);
     const usernameMatch = (u.username || '').toLowerCase().includes(q);
-    return nameMatch || tgMatch || usernameMatch;
+    const reasonMatch = (u.blockReason || '').toLowerCase().includes(q);
+    const idMatch = (u.id?.toString() || '') === q || (u.id?.toString() || '').includes(q);
+    return nameMatch || tgMatch || usernameMatch || reasonMatch || idMatch;
   });
 
   if (isCheckingAuth) {
@@ -1141,7 +1282,47 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 </p>
               </div>
 
-              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <select
+                    className="form-control"
+                    value={broadcastMediaId || ''}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (!val) {
+                        setBroadcastMediaId(null);
+                        return;
+                      }
+                      const m = mediaList.find(x => x.id.toString() === val);
+                      if (m) {
+                        setBroadcastMediaId(m.id);
+                        if (m.thumbnailUrl) setBroadcastPhotoUrl(m.thumbnailUrl);
+                        setBroadcastMessageHtml(`🎬 <b>YANGI FILM: ${m.title.toUpperCase()}</b>\n\n${m.description || "Ingliz tilidagi ajoyib film va interaktiv subtitrlar!"}\n\n📌 <b>Daraja:</b> ${m.level || 'Barchaga mos'}\n🎞 <b>Format:</b> ${m.isFilm ? 'Film' : 'Serial'}\n\n<i>Hozir tomosha qiling, yangi so'zlarni interaktiv subtitrlar orqali o'rganing va AI tahlilidan foydalaning!</i>`);
+                        setBroadcastInAppTitle(`🎬 Yangi film: ${m.title}`);
+                      }
+                    }}
+                    style={{ fontSize: '13px', padding: '8px 12px', minWidth: '220px', borderRadius: '10px' }}
+                  >
+                    <option value="">🎬 Kinolardan birini tanlash...</option>
+                    {mediaList.map(m => (
+                      <option key={m.id} value={m.id}>
+                        #{m.id} {m.title} ({m.isFilm ? 'Film' : 'Serial'})
+                      </option>
+                    ))}
+                  </select>
+                  {broadcastMediaId && (
+                    <button
+                      type="button"
+                      className="btn btn-outline-light"
+                      style={{ padding: '8px 12px', fontSize: '12px' }}
+                      onClick={() => setBroadcastMediaId(null)}
+                      title="Kinoni olib tashlash"
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
                 <button
                   className="btn btn-outline-light"
                   style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', padding: '8px 14px', borderRadius: '10px' }}
@@ -1356,18 +1537,83 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                   <span>HTML teglari qo'llab-quvvatlanadi</span>
                 </div>
 
-                {/* Photo URL Input */}
-                <div style={{ marginTop: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 700, color: '#e2e8f0', marginBottom: '6px' }}>
-                    🖼️ Banner Rasmi URL (Ixtiyoriy)
-                  </label>
+                {/* Media Attachment: Video Trailer & Photo */}
+                <div style={{ marginTop: '16px', background: 'rgba(255, 255, 255, 0.02)', padding: '14px', borderRadius: '12px', border: '1px solid rgba(255, 255, 255, 0.07)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                    <label style={{ margin: 0, fontSize: '0.85rem', fontWeight: 700, color: '#e2e8f0' }}>
+                      🎞️ Treyler Video yoki Poster Rasmi (Ixtiyoriy)
+                    </label>
+                    <label 
+                      className="btn btn-outline-light" 
+                      style={{ padding: '4px 10px', fontSize: '12px', cursor: uploadingBroadcastVideo ? 'not-allowed' : 'pointer', margin: 0 }}
+                    >
+                      {uploadingBroadcastVideo ? 'Yuklanmoqda...' : '📁 Treyler Video Yuklash'}
+                      <input
+                        type="file"
+                        accept="video/*"
+                        style={{ display: 'none' }}
+                        disabled={uploadingBroadcastVideo}
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 150 * 1024 * 1024) {
+                            alert("Video hajmi 150 MB dan oshmasligi kerak!");
+                            return;
+                          }
+                          setUploadingBroadcastVideo(true);
+                          const formData = new FormData();
+                          formData.append('file', file);
+                          try {
+                            const res = await fetch('/api/upload/video', {
+                              method: 'POST',
+                              body: formData
+                            });
+                            if (res.ok) {
+                              const d = await res.json();
+                              setBroadcastVideoUrl(d.url);
+                            } else {
+                              alert("Video yuklashda xatolik yuz berdi");
+                            }
+                          } catch (err) {
+                            alert("Tarmoq xatosi");
+                          } finally {
+                            setUploadingBroadcastVideo(false);
+                          }
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  {/* Video URL */}
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '8px' }}>
+                    <input
+                      type="text"
+                      className="form-control"
+                      value={broadcastVideoUrl}
+                      onChange={e => setBroadcastVideoUrl(e.target.value)}
+                      placeholder="🎬 Treyler Video URL manzili: https://...mp4"
+                      style={{ fontSize: '13px' }}
+                    />
+                    {broadcastVideoUrl && (
+                      <button
+                        className="btn btn-outline-light"
+                        onClick={() => setBroadcastVideoUrl('')}
+                        style={{ padding: '6px 12px', fontSize: '12px' }}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Photo URL */}
                   <div style={{ display: 'flex', gap: '8px' }}>
                     <input
                       type="text"
                       className="form-control"
                       value={broadcastPhotoUrl}
                       onChange={e => setBroadcastPhotoUrl(e.target.value)}
-                      placeholder="https://images.unsplash.com/... yoki rasm havolasi"
+                      placeholder="🖼️ Yoki Banner Rasmi URL: https://..."
+                      style={{ fontSize: '13px' }}
                     />
                     {broadcastPhotoUrl && (
                       <button
@@ -1379,10 +1625,24 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                       </button>
                     )}
                   </div>
-                  <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '4px', display: 'block' }}>
-                    💡 Agar rasm URL manzili kiritilsa, xabar Telegramda rasm ostidagi izoh (caption) sifatida chiroyli yuboriladi.
+
+                  <span style={{ fontSize: '11px', color: '#94a3b8', marginTop: '6px', display: 'block' }}>
+                    💡 Agar video treyler kiritilsa, xabar Telegramda video (caption bilan) sifatida yuboriladi. Aks holda rasm kiritilgan bo'lsa, rasmli xabar bo'ladi.
                   </span>
                 </div>
+
+                {/* Movie Inline Button Notice */}
+                {broadcastMediaId && (
+                  <div style={{ marginTop: '16px', background: 'rgba(56, 189, 248, 0.08)', border: '1px solid rgba(56, 189, 248, 0.25)', padding: '12px 16px', borderRadius: '12px', fontSize: '12.5px', color: '#bae6fd' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                      <Sparkles size={16} color="#38bdf8" />
+                      <strong>Kino ulandi (#{broadcastMediaId}) — Dinamik Inline Tugma:</strong>
+                    </div>
+                    <div>
+                      Telegramda obunadorlarga: <b>[ 🎬 Ko'rish ]</b>, obunasi yo'q / yangi foydalanuvchilarga: <b>[ 🎁 Bepul ko'rish ]</b> tugmasi avtomatik chiqadi va filmni Mini App pleerida ochadi.
+                    </div>
+                  </div>
+                )}
 
                 {/* Inline Buttons Builder */}
                 <div style={{ marginTop: '20px' }}>
@@ -1712,6 +1972,23 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                       <span className={`admin-media-type-badge ${media.isFilm ? 'badge-film' : 'badge-serial'}`}>
                         {media.isFilm ? '🎬 KINO' : '📺 SERIAL'}
                       </span>
+                      <span 
+                        style={{
+                          position: 'absolute',
+                          bottom: '8px',
+                          left: '8px',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          backdropFilter: 'blur(8px)',
+                          background: media.isPublished !== false ? 'rgba(34, 197, 94, 0.85)' : 'rgba(234, 179, 8, 0.85)',
+                          color: '#fff',
+                          boxShadow: '0 2px 6px rgba(0,0,0,0.3)'
+                        }}
+                      >
+                        {media.isPublished !== false ? '🟢 Tizimda' : '📝 Qoralama'}
+                      </span>
                     </div>
 
                     <div className="admin-media-card-body">
@@ -1732,21 +2009,57 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                         </p>
                       </div>
 
-                      <div className="admin-media-card-actions">
+                      <div className="admin-media-card-actions" style={{ display: 'flex', flexDirection: 'column', gap: '8px', width: '100%' }}>
                         <button
                           type="button"
-                          className="btn-admin-action-edit"
-                          onClick={() => setEditingMedia(media)}
+                          onClick={() => setPublishingMedia(media)}
+                          style={{
+                            width: '100%',
+                            padding: '9px 12px',
+                            borderRadius: '8px',
+                            fontSize: '13px',
+                            fontWeight: 800,
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            gap: '6px',
+                            border: 'none',
+                            cursor: 'pointer',
+                            background: media.isPublished === false 
+                              ? 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)' 
+                              : 'rgba(56, 189, 248, 0.12)',
+                            color: media.isPublished === false ? '#fff' : '#38bdf8',
+                            boxShadow: media.isPublished === false ? '0 4px 12px rgba(37, 99, 235, 0.35)' : 'none'
+                          }}
                         >
-                          ✏️ Tahrirlash
+                          {media.isPublished === false ? (
+                            <span>🚀 Tizimga yuklash & Reklama</span>
+                          ) : (
+                            <>
+                              <Megaphone size={14} />
+                              <span>📢 Reklama & E'lon</span>
+                            </>
+                          )}
                         </button>
-                        <button
-                          type="button"
-                          className="btn-admin-action-delete"
-                          onClick={() => handleDelete(media.id)}
-                        >
-                          🗑️ O'chirish
-                        </button>
+
+                        <div style={{ display: 'flex', gap: '8px', width: '100%' }}>
+                          <button
+                            type="button"
+                            className="btn-admin-action-edit"
+                            style={{ flex: 1 }}
+                            onClick={() => setEditingMedia(media)}
+                          >
+                            ✏️ Tahrirlash
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-admin-action-delete"
+                            onClick={() => handleDelete(media.id)}
+                            title="O'chirish"
+                          >
+                            🗑️
+                          </button>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -2295,7 +2608,7 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
         )}
 
         {activeTab === 'users' && (
-          <div className="animate-fade-in">
+          <div className="animate-fade-in admin-users-section">
             {/* Section Header */}
             <div className="admin-section-header">
               <div className="admin-section-title-wrap">
@@ -2312,17 +2625,83 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
 
               <div className="admin-section-actions">
                 <button
+                  type="button"
+                  className="btn btn-outline-light"
+                  onClick={() => fetchUsers()}
+                  disabled={loadingUsers}
+                  style={{ minHeight: '44px', padding: '8px 16px', display: 'flex', alignItems: 'center', gap: '8px' }}
+                  title="Ro'yxatni yangilash"
+                >
+                  <RefreshCw size={16} className={loadingUsers ? 'animate-spin' : ''} />
+                  <span>Yangilash</span>
+                </button>
+                <button
+                  type="button"
                   className="btn btn-admin-primary"
                   onClick={() => {
                     setNotifTargetUserId(null);
                     setIsNotifModalOpen(true);
                   }}
-                  style={{ minHeight: '46px', padding: '10px 20px', fontSize: '15px' }}
+                  style={{ minHeight: '44px', padding: '8px 18px', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '8px' }}
                 >
-                  <Megaphone size={18} />
-                  <span>Barchaga Xabar Yuborish</span>
+                  <Megaphone size={16} />
+                  <span>Barchaga Xabar</span>
                 </button>
               </div>
+            </div>
+
+            {/* Filter Pills */}
+            <div className="admin-user-filter-pills">
+              <button
+                type="button"
+                className={`admin-user-pill-btn ${userFilterTab === 'all' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('all')}
+              >
+                <span>Barchasi</span>
+                <span className="pill-count">{usersList.length}</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-user-pill-btn active-filter ${userFilterTab === 'active' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('active')}
+              >
+                <span className="status-dot green"></span>
+                <span>Faol</span>
+                <span className="pill-count">{usersList.filter(u => !u.isBlocked).length}</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-user-pill-btn blocked-filter ${userFilterTab === 'blocked' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('blocked')}
+              >
+                <span className="status-dot red"></span>
+                <span>Bloklangan</span>
+                <span className="pill-count">{usersList.filter(u => u.isBlocked).length}</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-user-pill-btn ${userFilterTab === 'teachers' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('teachers')}
+              >
+                <span>👨‍🏫 Ustozlar</span>
+                <span className="pill-count">{usersList.filter(u => u.role === 'Teacher').length}</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-user-pill-btn ${userFilterTab === 'students' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('students')}
+              >
+                <span>🎓 Talabalar</span>
+                <span className="pill-count">{usersList.filter(u => u.role === 'Student').length}</span>
+              </button>
+              <button
+                type="button"
+                className={`admin-user-pill-btn ${userFilterTab === 'admins' ? 'active' : ''}`}
+                onClick={() => setUserFilterTab('admins')}
+              >
+                <span>🛡️ Adminlar</span>
+                <span className="pill-count">{usersList.filter(u => u.isAdmin).length}</span>
+              </button>
             </div>
 
             {/* Search Bar */}
@@ -2331,7 +2710,7 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 <Search size={18} className="admin-search-icon" />
                 <input
                   type="text"
-                  placeholder="Ism, familiya yoki Telegram ID bo'yicha qidirish..."
+                  placeholder="Ism, familiya, Telegram ID yoki sabab bo'yicha qidirish..."
                   value={userSearchQuery}
                   onChange={(e) => setUserSearchQuery(e.target.value)}
                   className="admin-search-input"
@@ -2348,7 +2727,7 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
               </div>
 
               <div className="admin-count-indicator">
-                Natijalar: <strong>{filteredUsersList.length}</strong> / {usersList.length}
+                Ko'rsatilmoqda: <strong>{filteredUsersList.length}</strong> / {usersList.length}
               </div>
             </div>
 
@@ -2362,19 +2741,23 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
               <div className="admin-empty-state">
                 <Users size={48} style={{ opacity: 0.3, marginBottom: '12px' }} />
                 <h4>Foydalanuvchi topilmadi</h4>
-                <p>"{userSearchQuery}" qidiruviga mos keladigan foydalanuvchi topilmadi.</p>
-                {userSearchQuery && (
+                <p>Tanlangan toifa yoki "{userSearchQuery}" qidiruviga mos keladigan foydalanuvchi yo'q.</p>
+                {(userSearchQuery || userFilterTab !== 'all') && (
                   <button
+                    type="button"
                     className="btn btn-outline-light"
-                    onClick={() => setUserSearchQuery('')}
+                    onClick={() => {
+                      setUserSearchQuery('');
+                      setUserFilterTab('all');
+                    }}
                     style={{ marginTop: '12px', padding: '8px 18px', borderRadius: '10px' }}
                   >
-                    Qidiruvni tozalash
+                    Filtrlarni tozalash
                   </button>
                 )}
               </div>
             ) : (
-              <div className="admin-users-grid">
+              <div className="admin-users-grid modern">
                 {filteredUsersList.map((u) => {
                   const initials = (u.fullName || 'User')
                     .trim()
@@ -2385,49 +2768,160 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                     .toUpperCase()
                     .slice(0, 2) || 'U';
 
+                  const isCurrentUser = user?.id === u.id;
+                  const isBlocked = !!u.isBlocked;
+
                   return (
-                    <div key={u.id} className="admin-user-card">
-                      <div className="admin-user-avatar">
-                        {initials}
-                      </div>
-
-                      <div className="admin-user-info">
-                        <div className="admin-user-top">
-                          <strong className="admin-user-name" title={u.fullName}>
-                            {u.fullName || 'Nomsiz a\'zo'}
-                          </strong>
-                          {u.isAdmin ? (
-                            <span className="admin-role-badge admin-role-admin">🛡️ Admin</span>
-                          ) : (
-                            <span className="admin-role-badge admin-role-user">👤 A'zo</span>
-                          )}
+                    <div
+                      key={u.id}
+                      className={`admin-user-card modern ${isBlocked ? 'is-blocked-card' : ''} ${u.isAdmin ? 'is-admin-card' : ''}`}
+                    >
+                      {/* Top Header of Card */}
+                      <div className="admin-user-card-head">
+                        <div className="admin-user-avatar-wrap">
+                          <div className={`admin-user-avatar modern ${isBlocked ? 'avatar-blocked' : ''}`}>
+                            {initials}
+                          </div>
+                          <span
+                            className={`avatar-status-dot ${isBlocked ? 'status-blocked' : 'status-active'}`}
+                            title={isBlocked ? 'Bloklangan' : 'Faol'}
+                          />
                         </div>
 
-                        <div className="admin-user-meta">
-                          <span className="admin-user-id-badge">ID: #{u.id}</span>
-                          {u.telegramId ? (
-                            <span className="admin-user-tg-badge">TG: {u.telegramId}</span>
-                          ) : (
-                            <span className="admin-user-tg-badge muted">TG ulanmagan</span>
-                          )}
-                          {u.username && (
-                            <span className="admin-user-username">@{u.username}</span>
-                          )}
+                        <div className="admin-user-identity">
+                          <div className="admin-user-name-row">
+                            <strong className="admin-user-name" title={u.fullName}>
+                              {u.fullName || 'Nomsiz a\'zo'}
+                            </strong>
+                            {isCurrentUser && (
+                              <span className="admin-self-pill">Siz</span>
+                            )}
+                          </div>
+
+                          <div className="admin-user-badges-row">
+                            {u.isAdmin ? (
+                              <span className="admin-role-badge admin-role-admin">🛡️ Administrator</span>
+                            ) : u.role === 'Teacher' ? (
+                              <span className="admin-role-badge admin-role-teacher">👨‍🏫 O'qituvchi</span>
+                            ) : (
+                              <span className="admin-role-badge admin-role-student">🎓 O'quvchi</span>
+                            )}
+
+                            {isBlocked ? (
+                              <span className="admin-status-badge badge-blocked">
+                                <Ban size={12} /> Bloklangan
+                              </span>
+                            ) : (
+                              <span className="admin-status-badge badge-active">
+                                ● Faol
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 
-                      <div className="admin-user-actions">
+                      {/* If user is blocked, show reason banner */}
+                      {isBlocked && (
+                        <div className="admin-user-block-banner">
+                          <div className="block-banner-header">
+                            <Ban size={13} />
+                            <span>Bloklash sababi:</span>
+                          </div>
+                          <p className="block-banner-reason">"{u.blockReason || 'Sabab ko\'rsatilmagan'}"</p>
+                          <div className="block-banner-footer">
+                            <span>{u.blockedBy || 'Admin'} tomonidan</span>
+                            {u.blockedAt && (
+                              <span>• {new Date(u.blockedAt).toLocaleDateString('uz-UZ')}</span>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Meta Information Tags */}
+                      <div className="admin-user-meta-chips">
+                        <span className="admin-meta-chip">
+                          <strong>ID:</strong> #{u.id}
+                        </span>
+                        {u.telegramId ? (
+                          <span className="admin-meta-chip tg">
+                            <strong>TG:</strong> {u.telegramId}
+                          </span>
+                        ) : (
+                          <span className="admin-meta-chip muted">TG yo'q</span>
+                        )}
+                        {u.username && (
+                          <span className="admin-meta-chip username">
+                            @{u.username}
+                          </span>
+                        )}
+                        <span className="admin-meta-chip balance">
+                          <strong>Balans:</strong> {(u.balance || 0).toLocaleString('uz-UZ')} so'm
+                        </span>
+                        {u.ownedGroupsCount !== undefined && u.ownedGroupsCount > 0 && (
+                          <span className="admin-meta-chip groups">
+                            <strong>Guruhlar:</strong> {u.ownedGroupsCount} ta
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Card Action Buttons */}
+                      <div className="admin-user-actions-row">
                         <button
                           type="button"
-                          className="btn-admin-action-msg"
+                          className="btn-user-action btn-action-msg"
                           onClick={() => {
                             setNotifTargetUserId(u.id);
                             setIsNotifModalOpen(true);
                           }}
                           title="Foydalanuvchiga shaxsiy xabar yuborish"
                         >
-                          💬 Xabar
+                          <Megaphone size={14} />
+                          <span>Xabar</span>
                         </button>
+
+                        {!u.isAdmin && !isCurrentUser && (
+                          <>
+                            {isBlocked ? (
+                              <button
+                                type="button"
+                                className="btn-user-action btn-action-unblock"
+                                onClick={() => setUnblockingUser(u)}
+                                title="Blokdan chiqarish"
+                              >
+                                <Unlock size={14} />
+                                <span>Blokdan chiqarish</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn-user-action btn-action-block"
+                                onClick={() => {
+                                  setBlockingUser(u);
+                                  setBlockReason('');
+                                  setBlockNotifyTelegram(true);
+                                }}
+                                title="Foydalanuvchini bloklash"
+                              >
+                                <Ban size={14} />
+                                <span>Bloklash</span>
+                              </button>
+                            )}
+
+                            <button
+                              type="button"
+                              className="btn-user-action btn-action-delete"
+                              onClick={() => {
+                                setDeletingUser(u);
+                                setDeleteStep(1);
+                                setDeleteConfirmText('');
+                              }}
+                              title="Foydalanuvchini tizimdan mutlaq o'chirish"
+                            >
+                              <Trash2 size={14} />
+                              <span>O'chirish</span>
+                            </button>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
@@ -2763,6 +3257,17 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
           onUpdate={() => {
             fetchMedia();
             setEditingMedia(null);
+          }}
+        />
+      )}
+
+      {publishingMedia && (
+        <PublishMediaModal
+          media={publishingMedia}
+          onClose={() => setPublishingMedia(null)}
+          onPublished={() => {
+            fetchMedia();
+            setPublishingMedia(null);
           }}
         />
       )}
@@ -3320,6 +3825,364 @@ Telegram guruhlaringizni ulang, avtomatik vazifalar bering va talabalarni qulay 
                 {typeof selectedArchiveJson === 'string' ? selectedArchiveJson : JSON.stringify(selectedArchiveJson, null, 2)}
               </pre>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================== */}
+      {/* 🛑 BLOCK USER MODAL                                        */}
+      {/* ========================================================== */}
+      {blockingUser && (
+        <div className="modal-overlay" onClick={() => !submittingBlock && setBlockingUser(null)}>
+          <div className="modal-content animate-fade-in admin-danger-modal" onClick={e => e.stopPropagation()} style={{ width: '520px', maxWidth: '92vw' }}>
+            <div className="modal-header">
+              <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#f87171' }}>
+                <Ban size={22} color="#ef4444" />
+                <span>Foydalanuvchini Bloklash</span>
+              </h2>
+              <button className="icon-btn" disabled={submittingBlock} onClick={() => setBlockingUser(null)}>✕</button>
+            </div>
+
+            <div className="modal-body" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="admin-target-user-summary">
+                <div className="summary-avatar">
+                  {(blockingUser.fullName || 'U').trim().slice(0, 2).toUpperCase()}
+                </div>
+                <div className="summary-info">
+                  <strong>{blockingUser.fullName || 'Nomsiz a\'zo'}</strong>
+                  <div className="summary-meta">
+                    <span>ID: #{blockingUser.id}</span>
+                    {blockingUser.telegramId && <span>TG: {blockingUser.telegramId}</span>}
+                    {blockingUser.username && <span>@{blockingUser.username}</span>}
+                    <span className="summary-role">{blockingUser.role === 'Teacher' ? '👨‍🏫 Ustoz' : '🎓 Talaba'}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="admin-modal-callout warning">
+                ⚠️ <b>Eslatma:</b> Foydalanuvchi bloklanganida tizimga kirish, topshiriq topshirish yoki Telegram botdan foydalanish huquqi darhol to'xtatiladi.
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '13px', fontWeight: 800, color: '#e2e8f0', marginBottom: '6px' }}>
+                  Bloklash sababi <span style={{ color: '#ef4444' }}>* (majburiy)</span>
+                </label>
+                <textarea
+                  className="form-control"
+                  rows={3}
+                  placeholder="Masalan: Tizim qoidalarini buzgani yoki noo'rin kontent yuborgani uchun..."
+                  value={blockReason}
+                  onChange={e => setBlockReason(e.target.value)}
+                  disabled={submittingBlock}
+                  style={{ width: '100%', resize: 'vertical' }}
+                />
+                <span style={{ fontSize: '12px', color: '#94a3b8', marginTop: '4px', display: 'block' }}>
+                  Ushbu sabab foydalanuvchiga web ilovada va Telegram botda ko'rsatiladi.
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'rgba(255,255,255,0.03)', padding: '10px 14px', borderRadius: '10px' }}>
+                <input
+                  type="checkbox"
+                  id="notifyTelegramCheckbox"
+                  checked={blockNotifyTelegram}
+                  onChange={e => setBlockNotifyTelegram(e.target.checked)}
+                  disabled={submittingBlock}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <label htmlFor="notifyTelegramCheckbox" style={{ fontSize: '13px', color: '#cbd5e1', cursor: 'pointer', margin: 0 }}>
+                  Foydalanuvchiga Telegram bot orqali bloklanganligi haqida xabar yuborish
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '8px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline-light"
+                  disabled={submittingBlock}
+                  onClick={() => setBlockingUser(null)}
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ background: '#dc2626', borderColor: '#b91c1c', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800 }}
+                  disabled={submittingBlock || !blockReason.trim() || blockReason.trim().length < 3}
+                  onClick={handleBlockUser}
+                >
+                  {submittingBlock ? (
+                    <>
+                      <RefreshCw size={16} className="animate-spin" />
+                      <span>Bloklanmoqda...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Ban size={16} />
+                      <span>Foydalanuvchini Bloklash</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================== */}
+      {/* 🔓 UNBLOCK USER MODAL                                      */}
+      {/* ========================================================== */}
+      {unblockingUser && (
+        <div className="modal-overlay" onClick={() => !submittingUnblock && setUnblockingUser(null)}>
+          <div className="modal-content animate-fade-in" onClick={e => e.stopPropagation()} style={{ width: '480px', maxWidth: '92vw' }}>
+            <div className="modal-header">
+              <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#34d399' }}>
+                <Unlock size={22} color="#10b981" />
+                <span>Blokdan Chiqarish</span>
+              </h2>
+              <button className="icon-btn" disabled={submittingUnblock} onClick={() => setUnblockingUser(null)}>✕</button>
+            </div>
+
+            <div className="modal-body" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+              <div className="admin-target-user-summary">
+                <div className="summary-avatar">
+                  {(unblockingUser.fullName || 'U').trim().slice(0, 2).toUpperCase()}
+                </div>
+                <div className="summary-info">
+                  <strong>{unblockingUser.fullName || 'Nomsiz a\'zo'}</strong>
+                  <div className="summary-meta">
+                    <span>ID: #{unblockingUser.id}</span>
+                    {unblockingUser.telegramId && <span>TG: {unblockingUser.telegramId}</span>}
+                  </div>
+                </div>
+              </div>
+
+              {unblockingUser.blockReason && (
+                <div style={{ background: 'rgba(239, 68, 68, 0.08)', border: '1px solid rgba(239, 68, 68, 0.2)', padding: '10px 14px', borderRadius: '10px', fontSize: '13px' }}>
+                  <span style={{ color: '#fca5a5', fontWeight: 700 }}>Avvalgi blok sababi:</span>
+                  <p style={{ color: '#fecaca', margin: '4px 0 0' }}>"{unblockingUser.blockReason}"</p>
+                </div>
+              )}
+
+              <p style={{ fontSize: '13.5px', color: '#94a3b8', lineHeight: 1.6, margin: 0 }}>
+                Foydalanuvchi blokdan chiqarilsa, u yana platforma va botdan to'liq foydalanishi mumkin bo'ladi.
+              </p>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                <button
+                  type="button"
+                  className="btn btn-outline-light"
+                  disabled={submittingUnblock}
+                  onClick={() => setUnblockingUser(null)}
+                >
+                  Bekor qilish
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ background: '#10b981', borderColor: '#059669', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800 }}
+                  disabled={submittingUnblock}
+                  onClick={handleUnblockUser}
+                >
+                  {submittingUnblock ? (
+                    <>
+                      <RefreshCw size={16} className="animate-spin" />
+                      <span>Ochilmoqda...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Unlock size={16} />
+                      <span>Blokdan Chiqarish</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================== */}
+      {/* 🗑 TWO-STEP PERMANENT DELETE MODAL                         */}
+      {/* ========================================================== */}
+      {deletingUser && (
+        <div className="modal-overlay" onClick={() => !submittingDelete && setDeletingUser(null)}>
+          <div className="modal-content animate-fade-in admin-extreme-danger-modal" onClick={e => e.stopPropagation()} style={{ width: '560px', maxWidth: '94vw' }}>
+            {deleteStep === 1 ? (
+              <>
+                {/* STEP 1: WARNING AND OVERVIEW */}
+                <div className="modal-header">
+                  <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#f87171' }}>
+                    <AlertTriangle size={24} color="#ef4444" />
+                    <span>1-BOSQICH: Butunlay O'chirish Ogohlantirishi</span>
+                  </h2>
+                  <button className="icon-btn" disabled={submittingDelete} onClick={() => setDeletingUser(null)}>✕</button>
+                </div>
+
+                <div className="modal-body" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  <div className="admin-target-user-summary danger">
+                    <div className="summary-avatar danger">
+                      {(deletingUser.fullName || 'U').trim().slice(0, 2).toUpperCase()}
+                    </div>
+                    <div className="summary-info">
+                      <strong style={{ fontSize: '1.05rem', color: '#fff' }}>{deletingUser.fullName || 'Nomsiz a\'zo'}</strong>
+                      <div className="summary-meta">
+                        <span>ID: #{deletingUser.id}</span>
+                        {deletingUser.telegramId && <span>TG: {deletingUser.telegramId}</span>}
+                        <span className="summary-role danger">
+                          {deletingUser.role === 'Teacher' ? "👨‍🏫 O'qituvchi" : "🎓 Talaba"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="admin-delete-alert-box step1">
+                    <div className="alert-head">
+                      <AlertOctagon size={20} />
+                      <strong>DIQQAT! BU AMALNI ORTGA QAYTARIB BO'LMAYDI!</strong>
+                    </div>
+                    <p style={{ margin: '8px 0 10px', fontSize: '13px', lineHeight: 1.6 }}>
+                      Ushbu foydalanuvchini o'chirganingizda unga tegishli barcha ma'lumotlar bazadan butunlay yo'q qilinadi:
+                    </p>
+                    <ul className="admin-delete-impact-list">
+                      <li>Shaxsiy profili, Telegram ulanishi va hisob balansi</li>
+                      {deletingUser.role === 'Teacher' && (
+                        <>
+                          <li>Ustozga tegishli barcha Telegram guruhlari va a'zoliklari</li>
+                          <li>Tuzilgan barcha dars vazifalari va audio/video topshiriqlar</li>
+                          <li>Shaxsiy maxsus lug'atlar to'plami va so'zlar bazasi</li>
+                        </>
+                      )}
+                      <li>O'quvchilar yuborgan barcha audio, video va test javoblari</li>
+                      <li>To'lov cheklari, obuna jurnallari va tizim xabarnomalari</li>
+                    </ul>
+                  </div>
+
+                  <p style={{ color: '#cbd5e1', fontSize: '13.5px', margin: 0, fontWeight: 600 }}>
+                    Haqiqatan ham ushbu foydalanuvchini o'chirish bo'yicha 2-bosqichga (yakuniy tasdiqqa) o'tmoqchimisiz?
+                  </p>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                    <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 700 }}>
+                      Bosqich 1 / 2
+                    </span>
+                    <div style={{ display: 'flex', gap: '10px' }}>
+                      <button
+                        type="button"
+                        className="btn btn-outline-light"
+                        onClick={() => setDeletingUser(null)}
+                      >
+                        Bekor qilish
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ background: '#dc2626', borderColor: '#b91c1c', display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 800 }}
+                        onClick={() => {
+                          setDeleteStep(2);
+                          setDeleteConfirmText('');
+                        }}
+                      >
+                        <span>Tushundim, 2-bosqichga o'tish</span>
+                        <ArrowRight size={16} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* STEP 2: STRICT FINAL CONFIRMATION */}
+                <div className="modal-header">
+                  <h2 style={{ display: 'flex', alignItems: 'center', gap: '10px', color: '#ef4444' }}>
+                    <ShieldAlert size={24} color="#ef4444" />
+                    <span>2-BOSQICH: Yakuniy Tasdiq (Mutlaq O'chirish)</span>
+                  </h2>
+                  <button className="icon-btn" disabled={submittingDelete} onClick={() => setDeletingUser(null)}>✕</button>
+                </div>
+
+                <div className="modal-body" style={{ marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                  <div className="admin-delete-alert-box step2">
+                    <div className="alert-head">
+                      <Trash2 size={20} />
+                      <strong>SO'NGGI OGOHLANTIRISH</strong>
+                    </div>
+                    <p style={{ margin: '6px 0 0', fontSize: '13px', lineHeight: 1.5 }}>
+                      Siz <strong>"{deletingUser.fullName}"</strong> hisobini butunlay o'chirish arafasidasiz.
+                      Tasodifiy o'chirib yuborishning oldini olish uchun pastdagi maydonga katta harflar bilan
+                      <code style={{ background: 'rgba(0,0,0,0.4)', padding: '2px 8px', borderRadius: '4px', margin: '0 4px', color: '#fca5a5', fontWeight: 900 }}>O'CHIRISH</code>
+                      deb yozishingiz shart.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 800, color: '#f87171', marginBottom: '8px' }}>
+                      Tasdiqlash so'zini kiriting:
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control"
+                      placeholder="O'CHIRISH"
+                      value={deleteConfirmText}
+                      onChange={e => setDeleteConfirmText(e.target.value)}
+                      disabled={submittingDelete}
+                      autoFocus
+                      style={{
+                        fontSize: '16px',
+                        fontWeight: 900,
+                        letterSpacing: '1px',
+                        borderColor: deleteConfirmText.trim() === "O'CHIRISH" ? '#ef4444' : 'rgba(255,255,255,0.2)',
+                        background: deleteConfirmText.trim() === "O'CHIRISH" ? 'rgba(239, 68, 68, 0.1)' : undefined
+                      }}
+                    />
+                    {deleteConfirmText.trim() !== "O'CHIRISH" && (
+                      <span style={{ fontSize: '12px', color: '#f87171', marginTop: '6px', display: 'block' }}>
+                        * "O'CHIRISH" so'zi to'liq va bosh harflarda kiritilmaguncha tugma faollashmaydi.
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: '16px' }}>
+                    <button
+                      type="button"
+                      className="btn btn-outline-light"
+                      disabled={submittingDelete}
+                      onClick={() => setDeleteStep(1)}
+                    >
+                      ← 1-bosqichga qaytish
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{
+                        background: deleteConfirmText.trim() === "O'CHIRISH" ? '#b91c1c' : '#4b5563',
+                        borderColor: deleteConfirmText.trim() === "O'CHIRISH" ? '#991b1b' : '#374151',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '8px',
+                        fontWeight: 900,
+                        cursor: deleteConfirmText.trim() === "O'CHIRISH" ? 'pointer' : 'not-allowed',
+                        boxShadow: deleteConfirmText.trim() === "O'CHIRISH" ? '0 0 20px rgba(239, 68, 68, 0.4)' : 'none'
+                      }}
+                      disabled={submittingDelete || deleteConfirmText.trim() !== "O'CHIRISH"}
+                      onClick={handleDeleteUser}
+                    >
+                      {submittingDelete ? (
+                        <>
+                          <RefreshCw size={16} className="animate-spin" />
+                          <span>Butunlay o'chirilmoqda...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Trash2 size={16} />
+                          <span>HA, BUTUNLAY O'CHIRILSIN</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

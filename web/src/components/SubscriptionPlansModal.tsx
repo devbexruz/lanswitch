@@ -192,7 +192,7 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
 
   // Format clean digital countdown
   const formatDurationClean = (totalSec: number) => {
-    if (totalSec <= 0) return "Tugagan";
+    if (totalSec <= 0) return "Muddati tugagan";
     const days = Math.floor(totalSec / 86400);
     const hours = Math.floor((totalSec % 86400) / 3600);
     const mins = Math.floor((totalSec % 3600) / 60);
@@ -359,10 +359,20 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
     return [];
   };
 
+  const isSubActive = Boolean(userData?.isAdmin || (mySubscription && (mySubscription.isActive || mySubscription.status === 'Active') && (userData?.balance > 0 || liveBalance > 0)));
+
+  const handleModalClose = () => {
+    if (!isSubActive) {
+      setErrorMessage("Platformadan to'liq foydalanish uchun iltimos, dastlab 25,000 so'm boshlang'ich bonusni oling yoki tarif rejasini tanlang!");
+      return;
+    }
+    onClose();
+  };
+
   if (!isOpen) return null;
 
   return createPortal(
-    <div className="subscription-modal-overlay" onClick={onClose}>
+    <div className="subscription-modal-overlay" onClick={handleModalClose}>
       <div className="subscription-modal-container animate-fade-in" onClick={e => e.stopPropagation()}>
         
         {/* Header */}
@@ -373,7 +383,9 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
               Talabalar dars va lug'atlardan bepul foydalanishadi. Student Premium faqat kinolar va AI yordamchi uchun kerak.
             </p>
           </div>
-          <button className="compact-close-x" onClick={onClose} title="Yopish">✕</button>
+          {isSubActive && (
+            <button className="compact-close-x" onClick={handleModalClose} title="Yopish">✕</button>
+          )}
         </div>
 
         {/* ======================================================== */}
@@ -444,10 +456,10 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
               ) : hasPriorSubscription && !canClaimBonus ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <span style={{ background: 'rgba(239, 68, 68, 0.2)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.3)', padding: '2px 8px', borderRadius: '6px', fontSize: '11.5px', fontWeight: 800 }}>
-                    ⚠️ Tarif muddati tugagan
+                    ⚠️ Balans tugagan (0 so'm)
                   </span>
                   <span className="status-welcome-sub" style={{ color: '#fca5a5' }}>
-                    Balansingizni minimal {minAmount.toLocaleString('uz-UZ')}+ so'mga to'ldirib kino ko'rish va boshqa imkoniyatlardan foydalanishda davom eting!
+                    Balansingizni minimal {minAmount.toLocaleString('uz-UZ')}+ so'mga to'ldirib davom eting ({minAmount.toLocaleString('uz-UZ')} so'm Talaba tarifida ~15 kunga, Ustoz Standart tarifida ~4-5 kunga yetadi)!
                   </span>
                 </div>
               ) : (
@@ -521,6 +533,9 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
                   {mySubscription
                     ? "* Avvalgi tarifingizdan hozirgi soniyasigacha hisob-kitob qilinadi va qolgan mablag' to'liq yangi tarifga yo'naltiriladi."
                     : "* Balansingizdan tarifingiz bo'yicha har soniyada tejamkor tarzda sarflanib boradi."}
+                  <div style={{ marginTop: '6px', color: '#86efac', fontWeight: 700 }}>
+                    💡 <b>Xavotir olmang:</b> Istalgan paytda hech qanday to'lovlarsiz avvalgi tarifingizga yoki rejimingizga osongina qaytishingiz mumkin.
+                  </div>
                 </div>
               </div>
 
@@ -748,12 +763,17 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
                         🔄 O'tish (~{getEstDays(plan)})
                       </button>
                     ) : (
-                      <button
-                        className="btn-pay"
-                        onClick={() => openPayment(plan)}
-                      >
-                        💳 Tanlash & To'lov
-                      </button>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', width: '100%' }}>
+                        <button
+                          className="btn-pay"
+                          onClick={() => openPayment(plan)}
+                        >
+                          💳 Tanlash & To'lov
+                        </button>
+                        <span style={{ fontSize: '11px', color: '#94a3b8', textAlign: 'center', fontWeight: 700 }}>
+                          ({minAmount.toLocaleString('uz-UZ')} so'm ~{Math.max(1, Math.round(minAmount / (getPlanPrice(plan) / 30)))} kunga yetadi)
+                        </span>
+                      </div>
                     )}
                   </div>
                 </div>
