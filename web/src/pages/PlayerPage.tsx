@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useMemo } from 'react';
+import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import VideoPlayer from '../features/player/components/VideoPlayer';
@@ -89,18 +89,15 @@ const PlayerPage: React.FC = () => {
   const [userHasDislikedMedia, setUserHasDislikedMedia] = useState<boolean>(false);
   const [copiedShare, setCopiedShare] = useState<boolean>(false);
 
-  // Subtitle selection & Drawer states
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isFullscreenDrawerOpen, setIsFullscreenDrawerOpen] = useState(false);
-  const wasFullscreenBeforeAiModalRef = useRef<boolean>(false);
-  const [subSearchQuery, setSubSearchQuery] = useState('');
-
-  // AI Tutor Modal & Streaming Chat state
   const [showAiTutorModal, setShowAiTutorModal] = useState(false);
-  const [aiModalActiveTab, setAiModalActiveTab] = useState<'analysis' | 'chat'>('chat');
+  const [aiModalActiveTab, setAiModalActiveTab] = useState<'analysis' | 'chat'>('analysis');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
+  const [copiedMsgIndex, setCopiedMsgIndex] = useState<number | null>(null);
+  const [isChatInputFocused, setIsChatInputFocused] = useState(false);
   const [isChatSending, setIsChatSending] = useState(false);
   const [isAnalyzingSub, setIsAnalyzingSub] = useState(false);
   const [streamingAiText, setStreamingAiText] = useState<string | null>(null);
@@ -110,6 +107,7 @@ const PlayerPage: React.FC = () => {
   const latestAiMsgRef = useRef<HTMLDivElement | null>(null);
   const latestUserMsgRef = useRef<HTMLDivElement | null>(null);
   const modalChatFeedRef = useRef<HTMLDivElement | null>(null);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
   // Index of the most recent user message
   const lastUserMsgIndex = useMemo(() => {
@@ -119,9 +117,13 @@ const PlayerPage: React.FC = () => {
     return -1;
   }, [chatMessages]);
 
-  // Mobile detection (screen width <= 768px)
+  // Mobile detection (screen width <= 768px or mobile landscape <= 900px with height <= 500px, or mobile userAgent)
   const [isMobile, setIsMobile] = useState<boolean>(() => 
-    typeof window !== 'undefined' ? window.innerWidth <= 768 : false
+    typeof window !== 'undefined' 
+      ? window.innerWidth <= 768 || 
+        (window.innerWidth <= 900 && window.innerHeight <= 500) ||
+        (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+      : false
   );
 
   // Subscription verification state (Students need Student Premium for movies)
@@ -156,7 +158,11 @@ const PlayerPage: React.FC = () => {
   useEffect(() => {
     initTelegramSafeAreas();
     const handleResize = () => {
-      setIsMobile(window.innerWidth <= 768);
+      setIsMobile(
+        window.innerWidth <= 768 || 
+        (window.innerWidth <= 900 && window.innerHeight <= 500) ||
+        (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))
+      );
     };
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
@@ -171,12 +177,16 @@ const PlayerPage: React.FC = () => {
     meaning: string | null;
   }>({ visible: false, x: 0, y: 0, text: '', meaning: null });
 
+  // Mobile Sticky Header & Video Metrics
+  const headerRef = useRef<HTMLElement>(null);
+  const backBtnRef = useRef<HTMLButtonElement>(null);
+  const [backBtnWidth, setBackBtnWidth] = useState<number>(76);
+
   const lastHeartbeatTimeRef = useRef<number>(0);
   const hasCompletedRef = useRef<boolean>(false);
   const timeoutRef = useRef<any>(null);
   const isUserBrowsingSubsRef = useRef<boolean>(false);
   const browsingTimeoutRef = useRef<any>(null);
-  const activeSubScrollRef = useRef<HTMLDivElement>(null);
   const hasIncrementedViewRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -523,13 +533,6 @@ const PlayerPage: React.FC = () => {
     }));
   };
 
-  const handleSeekToSubtitle = (sub: Subtitle) => {
-    window.dispatchEvent(new CustomEvent('seek-to-time', {
-      detail: {
-        time: sub.startTimeSeconds
-      }
-    }));
-  };
 
   const handleSubtitleOverlayClick = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -538,18 +541,28 @@ const PlayerPage: React.FC = () => {
   const currentSub = subtitles[selectedSubtitleIndex] || (subtitles.length > 0 ? subtitles[0] : null);
 
   // Trigger on-demand AI analysis if gaps are not yet created
-  const handleAnalyzeCurrentSub = async () => {
-    if (!currentSub || isAnalyzingSub) return;
+  const handleAnalyzeSubById = async (subId: number) => {
+    if (isAnalyzingSub) return;
     try {
       setIsAnalyzingSub(true);
-      const res = await fetch(`/api/subtitle/${currentSub.id}/analyze`, { method: 'POST' });
+      const res = await fetch(`/api/subtitle/${subId}/analyze`, { method: 'POST' });
       if (res.ok) {
         const updated = await res.json();
-        if (updated && updated.gaps) {
-          setSubtitles(prev => prev.map(s => s.id === currentSub.id ? {
+        const gaps = updated?.gaps || updated?.Gaps;
+        const rawWords = updated?.words || updated?.Words;
+        if (gaps && gaps.length > 0) {
+          const formattedWords = rawWords 
+            ? rawWords.map((w: any) => ({
+                id: w.id ?? w.Id,
+                text: w.text ?? w.Text ?? '',
+                translation: w.translation ?? w.Translation ?? null
+              }))
+            : undefined;
+
+          setSubtitles(prev => prev.map(s => s.id === subId ? {
             ...s,
-            gaps: updated.gaps,
-            words: updated.words || s.words
+            gaps: gaps,
+            words: formattedWords || s.words
           } : s));
         }
       }
@@ -560,43 +573,40 @@ const PlayerPage: React.FC = () => {
     }
   };
 
-  // Dynamic mount node for AI Tutor modal (in Fullscreen mode, it mounts inside the fullscreen element)
+  const handleAnalyzeCurrentSub = () => {
+    if (currentSub) {
+      handleAnalyzeSubById(currentSub.id);
+    }
+  };
+
+  // Automatically trigger AI analysis when modal is opened if gaps don't exist yet
+  useEffect(() => {
+    if (showAiTutorModal && currentSub) {
+      const hasGaps = currentSub.gaps && currentSub.gaps.length > 0;
+      if (!hasGaps && !isAnalyzingSub) {
+        handleAnalyzeSubById(currentSub.id);
+      }
+    }
+  }, [showAiTutorModal, currentSub?.id]);
+
+  // Dynamic mount node for AI Tutor modal (in Fullscreen mode on desktop, it mounts directly inside the fullscreen container)
   const [modalMountNode, setModalMountNode] = useState<Element | null>(null);
   const [isClosingAiModal, setIsClosingAiModal] = useState(false);
-  const isTransitioningAiModalRef = useRef(false);
+  const wasFullscreenBeforeAiModalRef = useRef(false);
 
-  useEffect(() => {
-    const updateMountNode = () => {
-      if (typeof document === 'undefined') return;
-      if (isTransitioningAiModalRef.current) return;
+  const getAiModalMountNode = useCallback(() => {
+    if (typeof document === 'undefined') return null;
+    const fsEl = 
+      document.fullscreenElement || 
+      (document as any).webkitFullscreenElement || 
+      document.querySelector('.custom-video-container.fullscreen');
+    
+    return fsEl || document.body;
+  }, []);
 
-      const fsEl = 
-        document.fullscreenElement || 
-        (document as any).webkitFullscreenElement || 
-        document.querySelector('.custom-video-container.fullscreen');
-      
-      if (fsEl) {
-        setModalMountNode(fsEl);
-      } else {
-        setModalMountNode(document.body);
-      }
-    };
-
-    updateMountNode();
-    document.addEventListener('fullscreenchange', updateMountNode);
-    document.addEventListener('webkitfullscreenchange', updateMountNode);
-    window.addEventListener('resize', updateMountNode);
-    return () => {
-      document.removeEventListener('fullscreenchange', updateMountNode);
-      document.removeEventListener('webkitfullscreenchange', updateMountNode);
-      window.removeEventListener('resize', updateMountNode);
-    };
-  }, [isFullscreen, showAiTutorModal, isMobile]);
-
-  // Open AI Tutor Modal & automatically pause video
+  // Open AI Tutor Modal & automatically pause video seamlessly
+  // On mobile: smoothly exits fullscreen to normal screen as requested by user
   const handleOpenAiTutorModal = (targetSubtitleIndex?: number | React.MouseEvent) => {
-    if (isTransitioningAiModalRef.current) return;
-
     if (typeof targetSubtitleIndex === 'number' && targetSubtitleIndex >= 0 && targetSubtitleIndex < subtitles.length) {
       setSelectedSubtitleIndex(targetSubtitleIndex);
     }
@@ -604,42 +614,43 @@ const PlayerPage: React.FC = () => {
     const video = document.querySelector('video');
     if (video) video.pause();
 
-    const isMobileDevice = isMobile || (typeof window !== 'undefined' && window.innerWidth <= 768);
+    const isMobileDevice = 
+      isMobile || 
+      (typeof window !== 'undefined' && (
+        window.innerWidth <= 900 || 
+        window.innerHeight <= 500 ||
+        /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+        Boolean((window as any).Telegram?.WebApp?.initData)
+      ));
 
+    // Mobile-only transition: if currently in fullscreen, transition to normal screen
     if (isMobileDevice && isFullscreen) {
       wasFullscreenBeforeAiModalRef.current = true;
-      isTransitioningAiModalRef.current = true;
-
-      // 1. Birinchi navbatda AI panel ochiladi (fullscreen konteyner ichida yoki to'liq ekranda)
-      const fsEl = 
-        (typeof document !== 'undefined' && (
-          document.fullscreenElement || 
-          (document as any).webkitFullscreenElement || 
-          document.querySelector('.custom-video-container.fullscreen') || 
-          document.querySelector('.custom-video-container')
-        )) || (typeof document !== 'undefined' ? document.body : null);
-      
-      setModalMountNode(fsEl);
-      setShowAiTutorModal(true);
-      setIsClosingAiModal(false);
-
-      // 2. Panel ochilib ekranni to'liq qoplab olgach, keyin ekran full dan oddiyga o'tadi (pirillash bo'lmaydi)
-      setTimeout(() => {
-        window.dispatchEvent(new CustomEvent('exit-fullscreen'));
-        setIsFullscreen(false);
-        setModalMountNode(document.body);
-        isTransitioningAiModalRef.current = false;
-      }, 240);
+      window.dispatchEvent(new CustomEvent('exit-fullscreen'));
+      setIsFullscreen(false);
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+      } else if ((document as any).webkitFullscreenElement) {
+        (document as any).webkitExitFullscreen().catch(() => {});
+      }
+      const tg = (window as any).Telegram?.WebApp;
+      if (tg && typeof tg.exitFullscreen === 'function') {
+        try { tg.exitFullscreen(); } catch (e) {}
+      }
+      setModalMountNode(document.body);
     } else {
       wasFullscreenBeforeAiModalRef.current = false;
-      setModalMountNode(document.body);
-      setShowAiTutorModal(true);
-      setIsClosingAiModal(false);
+      const targetNode = getAiModalMountNode();
+      setModalMountNode(targetNode);
     }
+
+    setAiModalActiveTab('analysis');
+    setShowAiTutorModal(true);
+    setIsClosingAiModal(false);
   };
 
   const handleCloseAiTutorModal = () => {
-    if (isTransitioningAiModalRef.current || isClosingAiModal) return;
+    if (isClosingAiModal) return;
 
     if (typewriterIntervalRef.current) {
       clearInterval(typewriterIntervalRef.current);
@@ -648,39 +659,22 @@ const PlayerPage: React.FC = () => {
     setIsStreaming(false);
     setStreamingAiText(null);
 
-    // Agar kino avval full screenda bo'lgan bo'lsa:
-    if (wasFullscreenBeforeAiModalRef.current) {
-      isTransitioningAiModalRef.current = true;
-      setIsClosingAiModal(true);
+    setIsClosingAiModal(true);
+    setIsChatInputFocused(false);
 
-      // 1. Avval full screen bo'ladi (modal esa ekranni qoplab turadi, pirillash ko'rinmaydi)
-      const containerEl = 
-        document.fullscreenElement || 
-        (document as any).webkitFullscreenElement || 
-        document.querySelector('.custom-video-container.fullscreen') || 
-        document.querySelector('.custom-video-container');
-      
-      if (containerEl) {
-        setModalMountNode(containerEl);
+    const shouldRestoreFullscreen = wasFullscreenBeforeAiModalRef.current;
+    wasFullscreenBeforeAiModalRef.current = false;
+
+    setTimeout(() => {
+      setShowAiTutorModal(false);
+      setIsClosingAiModal(false);
+
+      // On mobile: if video was previously in fullscreen, restore fullscreen upon closing AI panel
+      if (shouldRestoreFullscreen) {
+        window.dispatchEvent(new CustomEvent('enter-fullscreen'));
+        setIsFullscreen(true);
       }
-      window.dispatchEvent(new CustomEvent('enter-fullscreen'));
-      setIsFullscreen(true);
-
-      // 2. Fullscreen bo'lib bo'lgach, keyin modal yopiladi
-      setTimeout(() => {
-        setShowAiTutorModal(false);
-        setIsClosingAiModal(false);
-        wasFullscreenBeforeAiModalRef.current = false;
-        isTransitioningAiModalRef.current = false;
-      }, 260);
-    } else {
-      // Agar avval full screenda bo'lmagan bo'lsa: oddiy holatda yopiladi
-      setIsClosingAiModal(true);
-      setTimeout(() => {
-        setShowAiTutorModal(false);
-        setIsClosingAiModal(false);
-      }, 180);
-    }
+    }, 180);
   };
 
   // Telegram Native BackButton handling (prioritizing modal -> drawer -> fullscreen -> navigate back)
@@ -704,6 +698,7 @@ const PlayerPage: React.FC = () => {
         if (tg && typeof tg.exitFullscreen === 'function') {
           try { tg.exitFullscreen(); } catch (e) {}
         }
+        window.dispatchEvent(new CustomEvent('exit-fullscreen'));
         setIsFullscreen(false);
         return;
       }
@@ -722,16 +717,20 @@ const PlayerPage: React.FC = () => {
     };
   }, [showAiTutorModal, isFullscreenDrawerOpen, isFullscreen, navigate]);
 
-  // Close modal on Escape key
+  // Close modal or fullscreen drawer on Escape key
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && showAiTutorModal) {
-        handleCloseAiTutorModal();
+      if (e.key === 'Escape') {
+        if (showAiTutorModal) {
+          handleCloseAiTutorModal();
+        } else if (isFullscreenDrawerOpen) {
+          setIsFullscreenDrawerOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showAiTutorModal]);
+  }, [showAiTutorModal, isFullscreenDrawerOpen]);
 
   // Cleanup typewriter interval on unmount
   useEffect(() => {
@@ -741,6 +740,55 @@ const PlayerPage: React.FC = () => {
       }
     };
   }, []);
+
+  // Helper to reliably scroll AI chat feed to the very bottom
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    if (modalChatFeedRef.current) {
+      modalChatFeedRef.current.scrollTo({
+        top: modalChatFeedRef.current.scrollHeight,
+        behavior
+      });
+    }
+    chatBottomRef.current?.scrollIntoView({ behavior, block: 'end' });
+  }, []);
+
+  // Auto-scroll chat to the very end when AI chat is opened or chat tab becomes active
+  useEffect(() => {
+    if (!showAiTutorModal) return;
+
+    const isChatVisible = !isMobile || aiModalActiveTab === 'chat';
+    if (!isChatVisible) return;
+
+    // Instant scroll on render so content is at the bottom before/during paint
+    scrollToBottom('auto');
+
+    // Follow-up scrolls to handle dynamic height calculations, font loading, or tab transition
+    const t1 = setTimeout(() => scrollToBottom('auto'), 50);
+    const t2 = setTimeout(() => scrollToBottom('smooth'), 150);
+    const t3 = setTimeout(() => scrollToBottom('smooth'), 320);
+
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [showAiTutorModal, aiModalActiveTab, isMobile, scrollToBottom]);
+
+  // When chat history is loaded into chatMessages, scroll to bottom if chat is currently open
+  useEffect(() => {
+    if (showAiTutorModal && (!isMobile || aiModalActiveTab === 'chat') && chatMessages.length > 0) {
+      const t = setTimeout(() => scrollToBottom('auto'), 60);
+      return () => clearTimeout(t);
+    }
+  }, [chatMessages.length, showAiTutorModal, aiModalActiveTab, isMobile, scrollToBottom]);
+
+  const handleCopyMessage = (text: string, idx: number) => {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(text);
+      setCopiedMsgIndex(idx);
+      setTimeout(() => setCopiedMsgIndex(null), 2000);
+    }
+  };
 
   // Send message to AI Tutor with Typewriter streaming and smooth scroll to user sent message
   const handleSendChatMessage = async (msgToSend?: string) => {
@@ -857,12 +905,7 @@ const PlayerPage: React.FC = () => {
       .map((w, idx) => ({ id: idx, text: w, translation: undefined }));
   }, [currentSub]);
 
-  // Filtered subtitles for transcript search
-  const filteredSubtitles = useMemo(() => {
-    if (!subSearchQuery.trim()) return subtitles;
-    const q = subSearchQuery.toLowerCase();
-    return subtitles.filter(s => s.text.toLowerCase().includes(q));
-  }, [subtitles, subSearchQuery]);
+
 
   // Current Episode Details
   const currentEpisode = useMemo(() => {
@@ -878,6 +921,39 @@ const PlayerPage: React.FC = () => {
     setCurrentEpisodeId(episodeId);
     navigate(`/player/${media?.id}?episodeId=${episodeId}`, { replace: true });
   };
+
+  useEffect(() => {
+    const updateHeaderMetrics = () => {
+      if (headerRef.current) {
+        const h = headerRef.current.offsetHeight;
+        if (h > 0) {
+          document.documentElement.style.setProperty('--player-header-height', `${h}px`);
+        }
+      }
+      if (backBtnRef.current) {
+        const w = backBtnRef.current.offsetWidth;
+        if (w > 0) {
+          setBackBtnWidth(w);
+        }
+      }
+    };
+
+    updateHeaderMetrics();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && headerRef.current) {
+      ro = new ResizeObserver(() => {
+        updateHeaderMetrics();
+      });
+      ro.observe(headerRef.current);
+    }
+
+    window.addEventListener('resize', updateHeaderMetrics);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', updateHeaderMetrics);
+    };
+  }, [media, currentEpisode, isFullscreen]);
 
   /**
    * Subtitle Analysis Panel Body
@@ -1016,81 +1092,6 @@ const PlayerPage: React.FC = () => {
             </button>
           </div>
         </div>
-
-        {/* Subtitles Transcript Section (📋 Dialoglar matni) */}
-        <div className="transcript-section">
-          <div className="transcript-header-row">
-            <div className="transcript-title">
-              <span>📋 Dialoglar matni</span>
-              <span className="transcript-count">{subtitles.length} ta</span>
-            </div>
-
-            {subtitles.length > 5 && (
-              <div className="sub-search-input-wrap">
-                <input
-                  type="text"
-                  placeholder="Matndan qidirish..."
-                  value={subSearchQuery}
-                  onChange={(e) => setSubSearchQuery(e.target.value)}
-                  className="sub-search-input"
-                />
-                {subSearchQuery && (
-                  <button className="sub-search-clear" onClick={() => setSubSearchQuery('')}>
-                    ✕
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="transcript-list-scroll" ref={activeSubScrollRef}>
-            {filteredSubtitles.length === 0 ? (
-              <div className="transcript-empty">Hech qanday subtitr topilmadi</div>
-            ) : (
-              filteredSubtitles.map((sub, idx) => {
-                const isActive = activeSubtitleIndex !== -1 && subtitles[activeSubtitleIndex]?.id === sub.id;
-                const isSelected = subtitles[selectedSubtitleIndex]?.id === sub.id;
-
-                return (
-                  <div
-                    key={sub.id || idx}
-                    className={`transcript-item ${isActive ? 'is-active-line' : ''} ${isSelected ? 'is-selected-line' : ''}`}
-                    onClick={() => {
-                      const realIndex = subtitles.findIndex(s => s.id === sub.id);
-                      if (realIndex !== -1) handleSelectSubtitle(realIndex);
-                      handleSeekToSubtitle(sub);
-                    }}
-                  >
-                    <div className="transcript-time-badge">
-                      {formatSecondsToMMSS(sub.startTimeSeconds)}
-                    </div>
-                    <div className="transcript-text">
-                      {sub.text.split(' ').map((w, wi) => (
-                        <span
-                          key={wi}
-                          className="clickable-sub-word"
-                          onClick={(e) => handleWordClick(e, w)}
-                        >
-                          {w}{' '}
-                        </span>
-                      ))}
-                    </div>
-                    <button
-                      className="transcript-play-btn"
-                      title="Shu daqiqadan o'ynatish"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleSeekToSubtitle(sub);
-                      }}
-                    >
-                      ▶
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
       </div>
     );
   };
@@ -1116,47 +1117,55 @@ const PlayerPage: React.FC = () => {
   }
 
   // Condition to render subtitle overlay inside video:
-  // When mobile and NOT fullscreen: do NOT render inside player (as requested by user).
-  // In fullscreen or on desktop: DO render.
-  const shouldShowVideoSubtitles = (isFullscreen || !isMobile) && activeSubtitles.length > 0;
+  // Render whenever active subtitles are present
+  const shouldShowVideoSubtitles = activeSubtitles.length > 0;
 
   return (
-    <div className="player-page-root" onClick={closeContextMenu}>
-      {/* Top Header Bar with Clean Back Button and Title */}
-      <header className="player-system-top-bar">
-        <button
-          className="player-back-nav-btn"
-          onClick={() => {
-            if (window.history.length > 1) {
-              navigate(-1);
-            } else {
-              navigate('/student');
-            }
-          }}
-          title="Ortga qaytish"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="back-arrow-icon">
-            <line x1="19" y1="12" x2="5" y2="12"></line>
-            <polyline points="12 19 5 12 12 5"></polyline>
-          </svg>
-          <span>Ortga</span>
-        </button>
+    <div className={`player-page-root ${isFullscreen ? 'is-fullscreen' : ''}`} onClick={closeContextMenu}>
+      {/* Top Header Bar with Clean Back Button and Title (Only in non-fullscreen) */}
+      {!isFullscreen && (
+        <header className="player-system-top-bar" ref={headerRef}>
+          <button
+            ref={backBtnRef}
+            className="player-back-nav-btn"
+            onClick={() => {
+              if (window.history.length > 1) {
+                navigate(-1);
+              } else {
+                navigate('/student');
+              }
+            }}
+            title="Ortga qaytish"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="back-arrow-icon">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Ortga</span>
+          </button>
 
-        <div className="player-header-title-box">
-          <h1 className="player-media-title">{media.title}</h1>
-          {!media.isFilm && currentEpisode && (
-            <span className="player-episode-badge">
-              {currentEpisode.episodeNumber}-qism: {currentEpisode.title}
+          <div className="player-header-title-box">
+            <h1 className="player-media-title">{media.title}</h1>
+            {!media.isFilm && currentEpisode && (
+              <span className="player-episode-badge">
+                {isMobile ? `${currentEpisode.episodeNumber}-qism` : `${currentEpisode.episodeNumber}-qism: ${currentEpisode.title}`}
+              </span>
+            )}
+            {media.level && (
+              <span className="player-level-badge">{media.level}</span>
+            )}
+            <span className="player-views-badge" title="Ko'rishlar soni">
+              👁 {(media.viewsCount || 0).toLocaleString()} ko'rishlar
             </span>
-          )}
-          {media.level && (
-            <span className="player-level-badge">{media.level}</span>
-          )}
-          <span className="player-views-badge" title="Ko'rishlar soni">
-            👁 {(media.viewsCount || 0).toLocaleString()} ko'rishlar
-          </span>
-        </div>
-      </header>
+          </div>
+
+          <div
+            className="player-header-right-spacer"
+            style={{ width: `${backBtnWidth}px` }}
+            aria-hidden="true"
+          />
+        </header>
+      )}
 
       {/* Main Container */}
       <main className="player-layout-container">
@@ -1270,6 +1279,7 @@ const PlayerPage: React.FC = () => {
               isAnalysisOpen={isFullscreenDrawerOpen}
               onFullscreenChange={setIsFullscreen}
               onOpenAiChat={() => handleOpenAiTutorModal()}
+              isMobile={isMobile}
             >
               {/* Subtitles Overlay inside Video (Hidden on mobile non-fullscreen) */}
               {shouldShowVideoSubtitles && (
@@ -1321,30 +1331,25 @@ const PlayerPage: React.FC = () => {
 
               {/* Fullscreen YouTube-Style Subtitles Drawer */}
               {isFullscreen && isFullscreenDrawerOpen && (
-                <>
-                  <div
-                    className="player-drawer-backdrop"
-                    onClick={() => setIsFullscreenDrawerOpen(false)}
-                  />
-                  <div className="player-fullscreen-drawer animate-slide-left">
-                    <div className="drawer-header">
-                      <div className="drawer-title-group">
-                        <span className="drawer-eyebrow">Tahlil</span>
-                        <h3 className="drawer-title">Subtitrlar</h3>
-                      </div>
-                      <button
-                        className="drawer-close-btn"
-                        onClick={() => setIsFullscreenDrawerOpen(false)}
-                        title="Yopish"
-                      >
-                        ✕
-                      </button>
+                <div className={`player-fullscreen-drawer ${isMobile ? 'is-mobile-bottom-sheet' : 'animate-slide-left'}`}>
+                  <div className="drawer-sheet-handle" />
+                  <div className="drawer-header">
+                    <div className="drawer-title-group">
+                      <span className="drawer-eyebrow">Tahlil</span>
+                      <h3 className="drawer-title">Subtitrlar</h3>
                     </div>
-                    <div className="drawer-scroll-body">
-                      {renderAnalysisBody(true)}
-                    </div>
+                    <button
+                      className="drawer-close-btn"
+                      onClick={() => setIsFullscreenDrawerOpen(false)}
+                      title="Yopish"
+                    >
+                      ✕
+                    </button>
                   </div>
-                </>
+                  <div className="drawer-scroll-body">
+                    {renderAnalysisBody(true)}
+                  </div>
+                </div>
               )}
             </VideoPlayer>
           </div>
@@ -1551,7 +1556,7 @@ const PlayerPage: React.FC = () => {
             handleCloseAiTutorModal();
           }}
         >
-          <div className="ai-tutor-modal-container" onClick={(e) => e.stopPropagation()}>
+          <div className={`ai-tutor-modal-container ${isChatInputFocused ? 'is-input-focused' : ''}`} onClick={(e) => e.stopPropagation()}>
             {/* Modal Header */}
             <div className="ai-modal-header">
               <div className="ai-modal-header-left">
@@ -1582,142 +1587,179 @@ const PlayerPage: React.FC = () => {
             {/* Target Subtitle Context Banner */}
             {currentSub && (
               <div className="ai-modal-sub-banner">
-                <div className="ai-banner-en-line">
-                  <span className="quote-mark">“</span>
-                  <span className="quote-text">{currentSub.text}</span>
-                  <span className="quote-mark">”</span>
-                </div>
-                {summaryData.translation && (
-                  <div className="ai-banner-uz-line">
-                    <span className="flag-icon">🇺🇿</span>
-                    <span className="uz-text">{summaryData.translation}</span>
+                <div className="ai-sub-banner-left">
+                  <span className="ai-sub-banner-label">Tahlil qilinayotgan gap:</span>
+                  <div className="ai-banner-en-line">
+                    <span className="quote-mark">“</span>
+                    <span className="quote-text">{currentSub.text}</span>
+                    <span className="quote-mark">”</span>
                   </div>
-                )}
+                </div>
+                <div className="ai-sub-banner-right">
+                  <button
+                    type="button"
+                    className="ai-banner-play-btn"
+                    onClick={() => handlePlaySubtitleSegment(currentSub)}
+                    title="Ushbu gapni qayta tinglash"
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13">
+                      <path d="M8 5v14l11-7z" />
+                    </svg>
+                    <span>Tinglash</span>
+                  </button>
+                </div>
               </div>
             )}
 
             {/* Mobile Tab Switcher */}
             <div className="ai-modal-tabs-mobile">
               <button
+                type="button"
                 className={`ai-tab-mobile-btn ${aiModalActiveTab === 'analysis' ? 'active' : ''}`}
                 onClick={() => setAiModalActiveTab('analysis')}
               >
-                📖 Avvaldan qilingan tahlil
+                <span className="tab-icon">📖</span>
+                <span>Umumiy tahlil</span>
               </button>
               <button
+                type="button"
                 className={`ai-tab-mobile-btn ${aiModalActiveTab === 'chat' ? 'active' : ''}`}
                 onClick={() => setAiModalActiveTab('chat')}
               >
-                💬 AI Ustoz Chat
+                <span className="tab-icon">💬</span>
+                <span>AI Ustoz Chat</span>
+                {chatMessages.length > 0 && <span className="tab-counter-pill">{chatMessages.length}</span>}
               </button>
             </div>
 
-            {/* Two-Column Body Grid */}
+            {/* Two-Column Body Grid: Chat in center/left, Analysis on the right */}
             <div className="ai-modal-grid-body">
-              {/* Left Column: Avvaldan qilingan tahlil */}
-              <div className={`ai-modal-col-analysis ${aiModalActiveTab === 'analysis' ? 'is-active-tab' : ''}`}>
-                <div className="ai-panel-header">
-                  <div className="ai-panel-title-wrap">
-                    <span className="ai-panel-icon">📖</span>
-                    <h4>Avvaldan qilingan tahlil</h4>
-                  </div>
-                  <span className="ai-panel-badge">To'liq tahlil</span>
-                </div>
-
-                <div className="ai-analysis-content-scroll">
-                  {currentSub?.gaps && currentSub.gaps.length > 0 ? (
-                    currentSub.gaps.map((gap, gIdx) => (
-                      <div key={gap.id || gIdx} className="ai-gap-card-dark">
-                        {gap.text && gap.text !== currentSub.text && (
-                          <div className="ai-gap-target-badge">🎯 {gap.text}</div>
-                        )}
-                        <div className="ai-dark-markdown">
-                          <ReactMarkdown>{gap.aiAnalysis || "Ushbu ibora grammatikasi tahlil qilinmoqda..."}</ReactMarkdown>
-                        </div>
-                      </div>
-                    ))
-                  ) : (
-                    <div className="ai-modal-no-analysis">
-                      <div className="empty-analysis-icon">📝</div>
-                      <h5>Chuqur tahlil hali saqlanmagan</h5>
-                      <p>Ushbu gapning grammatik qoidalari, iboralari va talaffuz xususiyatlarini avtomatik tahlil qiling.</p>
-                      <button
-                        className="btn-create-analysis-dark"
-                        onClick={handleAnalyzeCurrentSub}
-                        disabled={isAnalyzingSub}
-                      >
-                        {isAnalyzingSub ? "⏳ Tahlil qilinmoqda..." : "⚡ AI tahlilini yaratish"}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Center / Right Column: Interactive AI Tutor Chat */}
+              {/* Column 1: Interactive AI Tutor Chat (Desktop: Center/Left; Mobile: Tab 2) */}
               <div className={`ai-modal-col-chat ${aiModalActiveTab === 'chat' ? 'is-active-tab' : ''}`}>
                 <div className="ai-panel-header">
                   <div className="ai-panel-title-wrap">
-                    <span className="ai-panel-icon">💬</span>
-                    <h4>AI Ustoz Chat</h4>
+                    <div className="ai-panel-avatar-mini">
+                      <span>✨</span>
+                    </div>
+                    <div>
+                      <h4 className="ai-panel-title-text">AI Ustoz Chat</h4>
+                      <span className="ai-panel-sub-label">Grammatika va jonli suhbatdoshingiz</span>
+                    </div>
                   </div>
                   <span className="ai-panel-status-pill">
                     <span className="pulse-indicator"></span> Jonli muloqot
                   </span>
                 </div>
 
-                {/* Quick Prompts Chips */}
-                <div className="ai-modal-chips-row">
-                  <button
-                    className="ai-modal-chip"
-                    onClick={() => handleSendChatMessage("Nega aynan ushbu zamon ishlatildi?")}
-                    disabled={isChatSending || isStreaming}
-                  >
-                    💡 Nega bu zamon?
-                  </button>
-                  <button
-                    className="ai-modal-chip"
-                    onClick={() => handleSendChatMessage("Shunga o'xshash 2 ta kundalik misol keltir.")}
-                    disabled={isChatSending || isStreaming}
-                  >
-                    💡 O'xshash 2 ta misol
-                  </button>
-                  <button
-                    className="ai-modal-chip"
-                    onClick={() => handleSendChatMessage("Bu yerdagi iboralar va o'zak so'zlarni tushuntir.")}
-                    disabled={isChatSending || isStreaming}
-                  >
-                    💡 Iboralarni tushuntir
-                  </button>
-                  <button
-                    className="ai-modal-chip"
-                    onClick={() => handleSendChatMessage("Gapning ma'nosini o'zbek tilida batafsil tushuntir.")}
-                    disabled={isChatSending || isStreaming}
-                  >
-                    💡 O'zbekcha batafsil
-                  </button>
-                </div>
-
                 {/* Chat Feed */}
                 <div className="ai-modal-chat-feed" ref={modalChatFeedRef}>
                   {chatMessages.length === 0 && !isChatSending && !isStreaming ? (
                     <div className="ai-chat-feed-empty">
-                      <div className="empty-chat-stars">✨</div>
-                      <h5>Savolingizni bering!</h5>
-                      <p>Ushbu gap bo'yicha tushunarsiz so'z, zamon yoki talaffuz bo'yicha AI Ustoz bilan suhbatlashing.</p>
+                      <div className="empty-ai-hero">
+                        <div className="hero-avatar-glow">
+                          <span className="hero-ai-emoji">✨</span>
+                        </div>
+                        <h4>AI Ustoz Bilan Muloqot</h4>
+                        <p>
+                          Ushbu gapning grammatikasi, so'z birikmalari yoki ma'nosi bo'yicha savol bering. AI Ustoz sizga do'stona va tushunarli tilda javob beradi.
+                        </p>
+                      </div>
+
+                      <div className="empty-chat-suggestions">
+                        <span className="suggestions-label">💡 Tavsiya etilgan savollar:</span>
+                        <div className="suggestions-grid">
+                          <button
+                            type="button"
+                            className="suggestion-card"
+                            onClick={() => handleSendChatMessage("Nega aynan ushbu zamon ishlatildi?")}
+                          >
+                            <span className="sug-icon">⏳</span>
+                            <span className="sug-text">Nega bu zamon ishlatildi?</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="suggestion-card"
+                            onClick={() => handleSendChatMessage("Shunga o'xshash 2 ta kundalik misol keltir.")}
+                          >
+                            <span className="sug-icon">📝</span>
+                            <span className="sug-text">Kundalik hayotdan 2 ta misol</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="suggestion-card"
+                            onClick={() => handleSendChatMessage("Bu yerdagi iboralar va o'zak so'zlarni tushuntir.")}
+                          >
+                            <span className="sug-icon">🔍</span>
+                            <span className="sug-text">Iboralar va o'zak so'zlar</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="suggestion-card"
+                            onClick={() => handleSendChatMessage("Gapning ma'nosini o'zbek tilida batafsil tushuntir.")}
+                          >
+                            <span className="sug-icon">🇺🇿</span>
+                            <span className="sug-text">O'zbekcha to'liq ma'nosi</span>
+                          </button>
+                        </div>
+                      </div>
                     </div>
                   ) : (
                     chatMessages.map((msg, mIdx) => {
                       const isLatestUser = mIdx === lastUserMsgIndex;
+                      if (msg.role === 'User') {
+                        return (
+                          <div
+                            key={mIdx}
+                            ref={isLatestUser ? latestUserMsgRef : null}
+                            className="ai-chat-bubble-row is-user-msg"
+                          >
+                            <div className="ai-chat-bubble-box">
+                              <span className="ai-bubble-author">Siz</span>
+                              <div className="ai-bubble-text">
+                                <p>{msg.content}</p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      // AI message with modern avatar & action
                       return (
-                        <div
-                          key={mIdx}
-                          ref={isLatestUser ? latestUserMsgRef : null}
-                          className={`ai-chat-bubble-row ${msg.role === 'User' ? 'is-user-msg' : 'is-ai-msg'}`}
-                        >
-                          <div className="ai-chat-bubble-box">
-                            <span className="ai-bubble-author">{msg.role === 'User' ? 'Siz' : 'AI Ustoz'}</span>
-                            <div className="ai-bubble-text">
-                              <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        <div key={mIdx} className="ai-chat-bubble-row is-ai-msg">
+                          <div className="ai-msg-avatar-col">
+                            <div className="ai-avatar-badge">
+                              <span>✨</span>
+                            </div>
+                          </div>
+                          <div className="ai-msg-content-col">
+                            <div className="ai-msg-header">
+                              <span className="ai-msg-name">AI Ustoz</span>
+                              <span className="ai-msg-tag">Tilshunos</span>
+                            </div>
+                            <div className="ai-chat-bubble-box">
+                              <div className="ai-bubble-text">
+                                <ReactMarkdown>{msg.content}</ReactMarkdown>
+                              </div>
+                            </div>
+                            <div className="ai-msg-footer">
+                              <button
+                                type="button"
+                                className="ai-msg-action-btn"
+                                onClick={() => handleCopyMessage(msg.content, mIdx)}
+                                title="Nusxa olish"
+                              >
+                                {copiedMsgIndex === mIdx ? (
+                                  <span>Nusxalandi! ✓</span>
+                                ) : (
+                                  <>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" width="13" height="13">
+                                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                                    </svg>
+                                    <span>Nusxa olish</span>
+                                  </>
+                                )}
+                              </button>
                             </div>
                           </div>
                         </div>
@@ -1731,11 +1773,21 @@ const PlayerPage: React.FC = () => {
                       ref={latestAiMsgRef}
                       className="ai-chat-bubble-row is-ai-msg is-streaming"
                     >
-                      <div className="ai-chat-bubble-box">
-                        <span className="ai-bubble-author">AI Ustoz</span>
-                        <div className="ai-bubble-text">
-                          <ReactMarkdown>{streamingAiText}</ReactMarkdown>
-                          <span className="streaming-cursor-pulse">▋</span>
+                      <div className="ai-msg-avatar-col">
+                        <div className="ai-avatar-badge is-pulsing">
+                          <span>✨</span>
+                        </div>
+                      </div>
+                      <div className="ai-msg-content-col">
+                        <div className="ai-msg-header">
+                          <span className="ai-msg-name">AI Ustoz</span>
+                          <span className="ai-streaming-pill">Yozmoqda...</span>
+                        </div>
+                        <div className="ai-chat-bubble-box">
+                          <div className="ai-bubble-text">
+                            <ReactMarkdown>{streamingAiText}</ReactMarkdown>
+                            <span className="streaming-cursor-pulse">▋</span>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1747,56 +1799,195 @@ const PlayerPage: React.FC = () => {
                       ref={latestAiMsgRef}
                       className="ai-chat-bubble-row is-ai-msg is-thinking-state"
                     >
-                      <div className="ai-chat-bubble-box thinking-box">
-                        <div className="thinking-dots-anim">
-                          <span></span>
-                          <span></span>
-                          <span></span>
+                      <div className="ai-msg-avatar-col">
+                        <div className="ai-avatar-badge is-thinking">
+                          <span>✨</span>
                         </div>
-                        <span className="thinking-text-label">AI Ustoz javob yozmoqda...</span>
+                      </div>
+                      <div className="ai-msg-content-col">
+                        <div className="thinking-bubble-box">
+                          <div className="thinking-sparkle-anim">
+                            <span className="sparkle-dot s1"></span>
+                            <span className="sparkle-dot s2"></span>
+                            <span className="sparkle-dot s3"></span>
+                          </div>
+                          <span className="thinking-text-label">AI Ustoz tahlil qilmoqda...</span>
+                        </div>
                       </div>
                     </div>
                   )}
+
+                  {/* Invisible bottom anchor for auto-scroll */}
+                  <div ref={chatBottomRef} style={{ height: 1, minHeight: 1, pointerEvents: 'none' }} />
                 </div>
 
-                {/* Chat Input Row */}
-                <div className="ai-modal-input-container">
-                  <input
-                    type="text"
-                    placeholder={
-                      isChatSending || isStreaming 
-                        ? "AI javob yozmoqda (savolingizni yozib turavering)..." 
-                        : "Ushbu gap yuzasidan savol bering..."
-                    }
-                    value={chatInput}
-                    onChange={(e) => setChatInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        if (!isChatSending && !isStreaming && chatInput.trim()) {
-                          handleSendChatMessage();
-                        }
-                      }
-                    }}
-                    className="ai-modal-input-field"
-                  />
+                {/* Quick Prompts Chips Row */}
+                <div className="ai-modal-chips-row">
                   <button
-                    className="ai-modal-send-button"
-                    onClick={() => handleSendChatMessage()}
-                    disabled={isChatSending || isStreaming || !chatInput.trim()}
-                    title={
-                      isChatSending || isStreaming 
-                        ? "AI javob berishini kuting..." 
-                        : !chatInput.trim() 
-                          ? "Savol matnini kiriting" 
-                          : "Yuborish"
-                    }
+                    type="button"
+                    className="ai-modal-chip"
+                    onClick={() => handleSendChatMessage("Nega aynan ushbu zamon ishlatildi?")}
+                    disabled={isChatSending || isStreaming}
                   >
-                    <span>Jo'natish</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="send-arrow-svg">
-                      <line x1="22" y1="2" x2="11" y2="13"></line>
-                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-                    </svg>
+                    ⏳ Nega bu zamon?
                   </button>
+                  <button
+                    type="button"
+                    className="ai-modal-chip"
+                    onClick={() => handleSendChatMessage("Shunga o'xshash 2 ta kundalik misol keltir.")}
+                    disabled={isChatSending || isStreaming}
+                  >
+                    📝 2 ta o'xshash misol
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-modal-chip"
+                    onClick={() => handleSendChatMessage("Bu yerdagi iboralar va o'zak so'zlarni tushuntir.")}
+                    disabled={isChatSending || isStreaming}
+                  >
+                    🔍 Iboralar va so'zlar
+                  </button>
+                  <button
+                    type="button"
+                    className="ai-modal-chip"
+                    onClick={() => handleSendChatMessage("Gapning ma'nosini o'zbek tilida batafsil tushuntir.")}
+                    disabled={isChatSending || isStreaming}
+                  >
+                    🇺🇿 O'zbekcha batafsil
+                  </button>
+                </div>
+
+                {/* Modern Chat Input Container */}
+                <div className="ai-modal-input-container">
+                  <div className="ai-modal-input-capsule">
+                    <div className="ai-input-sparkle" title="AI Ustoz">
+                      <span>✨</span>
+                    </div>
+                    <textarea
+                      rows={1}
+                      className="ai-modal-textarea"
+                      placeholder={
+                        isChatSending || isStreaming 
+                          ? "AI javob yozmoqda..." 
+                          : "AI Ustozga savol bering (Enter — jo'natish)..."
+                      }
+                      value={chatInput}
+                      onChange={(e) => {
+                        setChatInput(e.target.value);
+                        e.target.style.height = 'auto';
+                        e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
+                      }}
+                      onFocus={() => setIsChatInputFocused(true)}
+                      onBlur={() => setIsChatInputFocused(false)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault();
+                          if (!isChatSending && !isStreaming && chatInput.trim()) {
+                            handleSendChatMessage();
+                          }
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className={`ai-modal-send-btn ${chatInput.trim() ? 'is-active' : ''}`}
+                      onClick={() => handleSendChatMessage()}
+                      disabled={isChatSending || isStreaming || !chatInput.trim()}
+                      title={
+                        isChatSending || isStreaming 
+                          ? "AI javobini kuting..." 
+                          : !chatInput.trim() 
+                            ? "Savolingizni yozing" 
+                            : "Yuborish (Enter)"
+                      }
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="send-arrow-svg">
+                        <line x1="12" y1="19" x2="12" y2="5"></line>
+                        <polyline points="5 12 12 5 19 12"></polyline>
+                      </svg>
+                    </button>
+                  </div>
+                  <div className="ai-input-hint-row">
+                    <span>💡 Enter — jo'natish · Shift+Enter — yangi qator</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Column 2: Avvaldan qilingan umumiy tahlil (Desktop: Right; Mobile: Tab 1) */}
+              <div className={`ai-modal-col-analysis ${aiModalActiveTab === 'analysis' ? 'is-active-tab' : ''}`}>
+                <div className="ai-panel-header">
+                  <div className="ai-panel-title-wrap">
+                    <span className="ai-panel-icon">📖</span>
+                    <h4>Avvaldan qilingan tahlil</h4>
+                  </div>
+                  <span className="ai-panel-badge">
+                    {isAnalyzingSub ? "⏳ Tahlil qilinmoqda..." : "To'liq tahlil"}
+                  </span>
+                </div>
+
+                <div className="ai-analysis-content-scroll">
+                  {currentSub?.gaps && currentSub.gaps.length > 0 ? (
+                    <>
+                      {currentSub.gaps.map((gap, gIdx) => (
+                        <div key={gap.id || gIdx} className="ai-gap-card-dark">
+                          {gap.text && gap.text !== currentSub.text && (
+                            <div className="ai-gap-target-badge">🎯 {gap.text}</div>
+                          )}
+                          <div className="ai-dark-markdown">
+                            <ReactMarkdown>{gap.aiAnalysis || "Ushbu ibora grammatikasi tahlil qilinmoqda..."}</ReactMarkdown>
+                          </div>
+                        </div>
+                      ))}
+
+                      {/* Gapdagi so'zlar list */}
+                      {sentenceWords.length > 0 && (
+                        <div className="ai-modal-words-wrap">
+                          <div className="ai-modal-words-title">🔤 Gapdagi so'zlar:</div>
+                          <div className="ai-modal-chips-grid">
+                            {sentenceWords.map((sw, idx) => (
+                              <div
+                                key={idx}
+                                className="ai-modal-word-pill"
+                                onClick={(e) => handleWordClick(e, sw.text)}
+                                title="Tarjimasi va talaffuzini ko'rish"
+                              >
+                                <span className="pill-en">{sw.text}</span>
+                                {sw.translation && <span className="pill-uz">{sw.translation}</span>}
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  ) : isAnalyzingSub ? (
+                    <div className="ai-modal-auto-analyzing">
+                      <div className="auto-analyzing-icon-box">
+                        <div className="auto-analyzing-pulse-ring"></div>
+                        <span className="auto-analyzing-sparkle">✨</span>
+                      </div>
+                      <h5>Tahlil qilinmoqda...</h5>
+                      <p>
+                        AI Ustoz ushbu gapning grammatikasi, so'zma-so'z arxitekturasi va ma'nosini avtomatik tahlil qilmoqda.
+                      </p>
+                      <div className="analyzing-progress-loader">
+                        <div className="analyzing-progress-bar"></div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="ai-modal-no-analysis">
+                      <div className="empty-analysis-icon">📝</div>
+                      <h5>Tahlil topilmadi</h5>
+                      <p>Ushbu gap bo'yicha tahlilni yaratish uchun tugmani bosing.</p>
+                      <button
+                        type="button"
+                        className="btn-create-analysis-dark"
+                        onClick={handleAnalyzeCurrentSub}
+                        disabled={isAnalyzingSub}
+                      >
+                        {isAnalyzingSub ? "⏳ Tahlil qilinmoqda..." : "⚡ AI tahlilini yaratish"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

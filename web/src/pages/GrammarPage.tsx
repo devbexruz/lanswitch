@@ -11,9 +11,11 @@ const GrammarPage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const { learningLanguage } = useLanguage();
 
-  // Map language code to languageId (Number() conversion to avoid type mismatch from API)
-  const langIdMap: Record<string, number> = { en: 1, ru: 2 };
-  const currentLangId = langIdMap[learningLanguage] ?? 1;
+  // Support language filtering: ru -> 3, en -> 2 or 1
+  const isRuleForCurrentLang = (g: any) => {
+    const langId = Number(g.languageId);
+    return learningLanguage === 'ru' ? langId === 3 : (langId === 2 || langId === 1);
+  };
 
   useEffect(() => {
     fetchGrammar();
@@ -38,8 +40,7 @@ const GrammarPage: React.FC = () => {
   };
 
   const filteredGrammar = grammarList.filter(g => {
-    // Use Number() to avoid string/number type mismatch from API response
-    const matchesLang = Number(g.languageId) === currentLangId;
+    const matchesLang = isRuleForCurrentLang(g);
     const matchesSearch =
       !searchQuery.trim() ||
       g.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -47,7 +48,7 @@ const GrammarPage: React.FC = () => {
     return matchesLang && matchesSearch;
   });
 
-  const totalCount = grammarList.filter(g => Number(g.languageId) === currentLangId).length;
+  const totalCount = grammarList.filter(g => isRuleForCurrentLang(g)).length;
 
   return (
     <div className="grammar-page animate-fade-in">
@@ -141,7 +142,7 @@ const GrammarPage: React.FC = () => {
             <div className="modal-header">
               <div className="grammar-detail-header-info">
                 <span className="grammar-detail-tag">
-                  {selectedGrammar.languageId === 1 ? '🇬🇧 English' : '🇷🇺 Russian'}
+                  {Number(selectedGrammar.languageId) === 3 ? '🇷🇺 Rus tili' : '🇬🇧 Ingliz tili'}
                 </span>
                 <h2 className="grammar-detail-title">{selectedGrammar.name}</h2>
                 <p className="grammar-detail-subtitle">{selectedGrammar.description}</p>

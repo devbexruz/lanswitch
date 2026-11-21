@@ -10,7 +10,7 @@ export default function LanswitchPortalPage() {
       flexDirection: 'column',
       justifyContent: 'center',
       alignItems: 'center',
-      padding: '40px 20px',
+      padding: 'calc(40px + var(--safe-area-top, 0px)) 20px 40px 20px',
       fontFamily: 'var(--font-main)'
     }}>
       {/* Brand Header */}

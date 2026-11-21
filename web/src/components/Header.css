@@ -5,7 +5,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem 4%;
+  padding: calc(1rem + var(--safe-area-top, 0px)) 4% 1rem 4%;
   background: rgba(8, 38, 67, 0.85);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);

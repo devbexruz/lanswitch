@@ -7,6 +7,8 @@ export type NativeLanguage = 'uz';
 interface LanguageContextType {
   learningLanguage: Language;
   setLearningLanguage: (lang: Language) => void;
+  targetLanguageId: number;
+  setLearningLanguageById: (id: number) => void;
   nativeLanguage: NativeLanguage;
   activeLearningLanguages: Language[];
   toggleLearningLanguage: (lang: Language) => void;
@@ -15,9 +17,37 @@ interface LanguageContextType {
 const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [learningLanguage, setLearningLanguage] = useState<Language>('en'); // Default to English
+  const [learningLanguage, setLearningLanguageState] = useState<Language>(() => {
+    try {
+      if (typeof window !== 'undefined') {
+        const p = new URLSearchParams(window.location.search);
+        const qLang = p.get('lang');
+        if (qLang === 'ru' || qLang === 'en') {
+          localStorage.setItem('lanswitch_learning_lang', qLang);
+          return qLang;
+        }
+        const saved = localStorage.getItem('lanswitch_learning_lang');
+        if (saved === 'ru' || saved === 'en') return saved;
+      }
+    } catch {}
+    return 'en';
+  });
+
   const [activeLearningLanguages, setActiveLearningLanguages] = useState<Language[]>(['en', 'ru']);
   const nativeLanguage: NativeLanguage = 'uz'; // Fixed
+
+  const setLearningLanguage = (lang: Language) => {
+    setLearningLanguageState(lang);
+    try {
+      localStorage.setItem('lanswitch_learning_lang', lang);
+    } catch {}
+  };
+
+  const setLearningLanguageById = (id: number) => {
+    setLearningLanguage(id === 3 ? 'ru' : 'en');
+  };
+
+  const targetLanguageId = learningLanguage === 'ru' ? 3 : 2;
 
   const toggleLearningLanguage = (lang: Language) => {
     setActiveLearningLanguages(prev => {
@@ -44,6 +74,8 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
     <LanguageContext.Provider value={{ 
       learningLanguage, 
       setLearningLanguage,
+      targetLanguageId,
+      setLearningLanguageById,
       nativeLanguage,
       activeLearningLanguages,
       toggleLearningLanguage

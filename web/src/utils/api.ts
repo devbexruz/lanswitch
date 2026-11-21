@@ -13,6 +13,7 @@ export interface TeacherGroup {
   isGroupLimitExceeded?: boolean;
   groupLimit?: number;
   currentGroupCount?: number;
+  languageId?: number;
 }
 
 export interface StudentGroup {
@@ -20,6 +21,7 @@ export interface StudentGroup {
   telegramChatId: number;
   title: string;
   isTeacherSubscriptionExpired?: boolean;
+  languageId?: number;
 }
 
 export interface CreateAssignmentItem {
@@ -28,6 +30,8 @@ export interface CreateAssignmentItem {
   title: string;
   instructions?: string;
   targetUnitId?: number;
+  targetCustomCollectionId?: number;
+  isReminderOnly?: boolean;
 }
 
 export interface CreateAssignmentPayload {
@@ -55,6 +59,10 @@ export interface AssignmentItemDetail {
   targetUnitId?: number;
   targetUnitTitle?: string;
   bookTitle?: string;
+  targetCustomCollectionId?: number;
+  targetCustomCollectionTitle?: string;
+  isReminderOnly?: boolean;
+  customWords?: CustomVocabularyWord[];
   submissionId?: number;
   mySubmissionStatus?: number | null; // 1: Bajarildi, 0: Jarima, 2: Jarima Bajarildi, null: Tekshirilmagan
   mySubmissionComment?: string;
@@ -77,6 +85,8 @@ export interface HomeworkDraftItem {
   title: string;
   instructions: string;
   targetUnitId?: number;
+  targetCustomCollectionId?: number;
+  isReminderOnly?: boolean;
 }
 
 export interface HomeworkDraftDto {
@@ -153,6 +163,61 @@ export interface QuizQuestion {
     text: string;
     isCorrect: boolean;
   }[];
+}
+
+export interface CustomVocabularyWord {
+  id: number;
+  collectionId: number;
+  word: string;
+  translationUz: string;
+  ipa?: string;
+  partOfSpeech?: string;
+  exampleSentence?: string;
+}
+
+export interface CustomVocabularyCollection {
+  id: number;
+  teacherId: number;
+  teacherName?: string;
+  title: string;
+  description?: string;
+  languageId: number;
+  targetScope: 'AllStudents' | 'Group';
+  targetGroupId?: number;
+  targetGroupTitle?: string;
+  wordsCount: number;
+  createdAt: string;
+  words?: CustomVocabularyWord[];
+}
+
+export interface CreateCustomCollectionPayload {
+  teacherId?: number;
+  title: string;
+  description?: string;
+  languageId?: number;
+  targetScope: 'AllStudents' | 'Group';
+  targetGroupId?: number;
+  initialWords?: {
+    word: string;
+    translationUz: string;
+    ipa?: string;
+    partOfSpeech?: string;
+    exampleSentence?: string;
+  }[];
+}
+
+export interface AddCustomWordPayload {
+  word: string;
+  translationUz: string;
+  ipa?: string;
+  partOfSpeech?: string;
+  exampleSentence?: string;
+}
+
+export interface AiGenerateWordsRequest {
+  text: string;
+  language?: string;
+  contextOrTheme?: string;
 }
 
 export interface AssignmentSummary {
@@ -599,6 +664,116 @@ export const api = {
     ];
   },
 
+  // Custom Vocabulary Collections
+  async getCustomCollections(params?: { teacherId?: number; groupId?: number; studentId?: number }): Promise<CustomVocabularyCollection[]> {
+    try {
+      const q = new URLSearchParams();
+      if (params?.teacherId) q.append('teacherId', params.teacherId.toString());
+      if (params?.groupId) q.append('groupId', params.groupId.toString());
+      if (params?.studentId) q.append('studentId', params.studentId.toString());
+      const res = await fetch(`${API_BASE}/vocabulary/custom-collections?${q.toString()}`);
+      if (res.ok) return await res.json();
+    } catch {}
+    return [];
+  },
+
+  async getCustomCollectionById(id: number): Promise<CustomVocabularyCollection | null> {
+    try {
+      const res = await fetch(`${API_BASE}/vocabulary/custom-collections/${id}`);
+      if (res.ok) return await res.json();
+    } catch {}
+    return null;
+  },
+
+  async createCustomCollection(payload: CreateCustomCollectionPayload, teacherId?: number): Promise<CustomVocabularyCollection> {
+    const q = teacherId ? `?teacherId=${teacherId}` : '';
+    const res = await fetch(`${API_BASE}/vocabulary/custom-collections${q}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: 'Lug\'atlar to\'plamini yaratishda xatolik' }));
+      throw new Error(err.message || 'Xatolik');
+    }
+    return await res.json();
+  },
+
+  async updateCustomCollection(id: number, payload: Partial<CreateCustomCollectionPayload>): Promise<CustomVocabularyCollection> {
+    const res = await fetch(`${API_BASE}/vocabulary/custom-collections/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: 'To\'plamni tahrirlashda xatolik' }));
+      throw new Error(err.message || 'Xatolik');
+    }
+    return await res.json();
+  },
+
+  async deleteCustomCollection(id: number): Promise<boolean> {
+    const res = await fetch(`${API_BASE}/vocabulary/custom-collections/${id}`, {
+      method: 'DELETE'
+    });
+    return res.ok;
+  },
+
+  async addWordsToCustomCollection(id: number, words: AddCustomWordPayload[]): Promise<CustomVocabularyWord[]> {
+    const res = await fetch(`${API_BASE}/vocabulary/custom-collections/${id}/words`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ words })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: 'So\'zlarni qo\'shishda xatolik' }));
+      throw new Error(err.message || 'Xatolik');
+    }
+    return await res.json();
+  },
+
+  async updateCustomWord(wordId: number, payload: AddCustomWordPayload): Promise<CustomVocabularyWord> {
+    const res = await fetch(`${API_BASE}/vocabulary/custom-words/${wordId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: 'So\'zni yangilashda xatolik' }));
+      throw new Error(err.message || 'Xatolik');
+    }
+    return await res.json();
+  },
+
+  async deleteCustomWord(wordId: number): Promise<boolean> {
+    const res = await fetch(`${API_BASE}/vocabulary/custom-words/${wordId}`, {
+      method: 'DELETE'
+    });
+    return res.ok;
+  },
+
+  async aiGenerateVocabularyWords(req: AiGenerateWordsRequest): Promise<AddCustomWordPayload[]> {
+    const res = await fetch(`${API_BASE}/vocabulary/ai-generate-words`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(req)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ message: 'AI orqali so\'zlarni generatsiya qilishda xatolik' }));
+      throw new Error(err.message || 'Xatolik');
+    }
+    return await res.json();
+  },
+
+  async generateCustomCollectionQuiz(id: number, count = 20): Promise<QuizQuestion[]> {
+    try {
+      const res = await fetch(`${API_BASE}/vocabulary/custom-collections/${id}/quiz?count=${count}`);
+      if (res.ok) return await res.json();
+    } catch {}
+    return [];
+  },
+
+
   async submitQuizResult(assignmentItemId: number, correctAnswers: number, totalQuestions: number): Promise<boolean> {
     try {
       const res = await fetch(`${API_BASE}/assignments/items/submit-quiz`, {
@@ -690,6 +865,19 @@ export const api = {
     if (res.ok) return true;
     const err = await res.json().catch(() => ({ message: "Guruhni o'chirishda xatolik yuz berdi" }));
     throw new Error(err.message || "Guruhni o'chirishda xatolik yuz berdi");
+  },
+
+  async updateGroupLanguage(groupId: number, languageId: number, teacherId = 1): Promise<boolean> {
+    try {
+      const res = await fetch(`${API_BASE}/groups/${groupId}/language?teacherId=${teacherId}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ languageId })
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
   },
 
   // Review Groups (Ordered by latest student submission first)

@@ -16,9 +16,44 @@ const MoviesPage: React.FC = () => {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [editingCategory, setEditingCategory] = useState<any | null>(null);
   const [continueWatching, setContinueWatching] = useState<any[]>([]);
-  const { learningLanguage } = useLanguage();
+  const { setLearningLanguage } = useLanguage();
   const { user } = useAuth();
   const navigate = useNavigate();
+
+  const [selectedType, setSelectedType] = useState<'all' | 'film' | 'serial'>('all');
+  const [movieLangFilter, setMovieLangFilter] = useState<'all' | 'en' | 'ru'>(() => {
+    try {
+      const saved = localStorage.getItem('lanswitch_movie_lang_filter');
+      if (saved === 'all' || saved === 'en' || saved === 'ru') return saved;
+      const appLang = localStorage.getItem('lanswitch_learning_lang');
+      if (appLang === 'ru') return 'ru';
+    } catch {}
+    return 'all';
+  });
+
+  const getCategoryIcon = (name: string): string => {
+    const n = name.toLowerCase();
+    if (n.includes('roman')) return '💕';
+    if (n.includes('komed')) return '😂';
+    if (n.includes('janga') || n.includes('action')) return '💥';
+    if (n.includes('fanta') || n.includes('sci-fi')) return '🚀';
+    if (n.includes('dahsh') || n.includes('horror')) return '👻';
+    if (n.includes('trill')) return '⚡️';
+    if (n.includes('detek') || n.includes('myster')) return '🔍';
+    if (n.includes('drama')) return '🎭';
+    if (n.includes('mult') || n.includes('anim')) return '🎨';
+    return '🎬';
+  };
+
+  const handleLanguageChange = (lang: 'all' | 'en' | 'ru') => {
+    setMovieLangFilter(lang);
+    try {
+      localStorage.setItem('lanswitch_movie_lang_filter', lang);
+    } catch {}
+    if (lang === 'en' || lang === 'ru') {
+      setLearningLanguage(lang);
+    }
+  };
 
   const fetchContinueWatching = async () => {
     if (!user) return;
@@ -48,14 +83,15 @@ const MoviesPage: React.FC = () => {
     }
   };
 
-  const handleResumeWatching = (item: any) => {
+  const handleResumeWatching = (item: any, fromBeginning: boolean = false) => {
     let url = `/player/${item.mediaId}`;
     const params = new URLSearchParams();
     if (item.episodeId) {
       params.set('episodeId', String(item.episodeId));
     }
-    if (item.currentTimeSeconds > 0) {
-      params.set('time', String(item.currentTimeSeconds));
+    const targetTime = fromBeginning ? 0 : (item.currentTimeSeconds || 0);
+    if (targetTime > 0) {
+      params.set('time', String(targetTime));
     }
     const query = params.toString();
     if (query) {
@@ -97,18 +133,27 @@ const MoviesPage: React.FC = () => {
     }
   }, [user?.id]);
 
-  const targetLanguageId = learningLanguage === 'en' ? 2 : (learningLanguage === 'ru' ? 3 : 1);
-  let currentMovies = movies.filter(m => m.languageId === targetLanguageId || m.languageId === 1);
+  let currentMovies = movies.filter(m => {
+    // Language filter
+    if (movieLangFilter === 'ru' && m.languageId !== 3) return false;
+    if (movieLangFilter === 'en' && m.languageId === 3) return false;
 
-  if (selectedLevels.length > 0) {
-    currentMovies = currentMovies.filter(m => selectedLevels.includes(m.level));
-  }
+    // Type filter
+    if (selectedType === 'film' && !m.isFilm) return false;
+    if (selectedType === 'serial' && m.isFilm) return false;
 
-  if (selectedCategories.length > 0) {
-    currentMovies = currentMovies.filter(m =>
-      m.categoryIds && selectedCategories.some((cid: number) => m.categoryIds.includes(cid))
-    );
-  }
+    // Level filter
+    if (selectedLevels.length > 0 && !selectedLevels.includes(m.level)) return false;
+
+    // Categories filter
+    if (selectedCategories.length > 0) {
+      if (!m.categoryIds || !selectedCategories.some((cid: number) => m.categoryIds.includes(cid))) {
+        return false;
+      }
+    }
+
+    return true;
+  });
 
   const toggleLevel = (level: string) => {
     setSelectedLevels(prev => prev.includes(level) ? prev.filter(l => l !== level) : [...prev, level]);
@@ -155,117 +200,359 @@ const MoviesPage: React.FC = () => {
 
   return (
     <div className="movies-page animate-fade-in">
-      <div className="page-header">
-        <h1 className="page-title">Kinolar Katalogi</h1>
-        <p className="page-subtitle">O'zingizga mos kino va seriallarni toping</p>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '16px' }}>
+        <div>
+          <h1 className="page-title">Kinolar Katalogi</h1>
+          <p className="page-subtitle">O'zingizga mos kino va seriallarni subtitrlar bilan tomosha qiling</p>
+        </div>
+
+        {/* Kino tili tanlash (Barchasi / Inglizcha / Ruscha) */}
+        <div style={{
+          display: 'flex',
+          background: 'rgba(255, 255, 255, 0.08)',
+          padding: '4px',
+          borderRadius: '14px',
+          border: '1px solid rgba(255, 255, 255, 0.15)',
+          gap: '4px'
+        }}>
+          <button
+            onClick={() => handleLanguageChange('all')}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '10px',
+              border: 'none',
+              background: movieLangFilter === 'all' ? '#6366f1' : 'transparent',
+              color: '#fff',
+              fontWeight: 800,
+              fontSize: '13px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+          >
+            <span>🌐</span> Barcha tillar
+          </button>
+          <button
+            onClick={() => handleLanguageChange('en')}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '10px',
+              border: 'none',
+              background: movieLangFilter === 'en' ? '#6366f1' : 'transparent',
+              color: '#fff',
+              fontWeight: 800,
+              fontSize: '13px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+          >
+            <span>🇬🇧</span> Inglizcha ({movies.filter(m => m.languageId !== 3).length})
+          </button>
+          <button
+            onClick={() => handleLanguageChange('ru')}
+            style={{
+              padding: '8px 16px',
+              borderRadius: '10px',
+              border: 'none',
+              background: movieLangFilter === 'ru' ? '#6366f1' : 'transparent',
+              color: '#fff',
+              fontWeight: 800,
+              fontSize: '13px',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              transition: 'all 0.2s'
+            }}
+          >
+            <span>🇷🇺</span> Ruscha ({movies.filter(m => m.languageId === 3).length})
+          </button>
+        </div>
       </div>
 
-      {/* Continue Watching Section (Eng yuqorida, ketma-ket 10 tagacha) */}
-      {continueWatching.length > 0 && (
-        <section className="continue-watching-section glass-panel animate-slide-up">
-          <div className="continue-watching-header">
-            <div className="continue-title-group">
-              <span className="continue-eyebrow">DAVOM ETTIRISH</span>
-              <h2 className="continue-main-title">
-                <span className="continue-icon">⏳</span> Oxirgi ko'rilayotgan kinolar
-              </h2>
-            </div>
-            <div className="continue-counter-pill">
-              <span>{continueWatching.length} / 10 ta</span>
-            </div>
-          </div>
+      {/* ========================================================================== */}
+      {/* EXCITING CONTINUE WATCHING (SPOTLIGHT HERO + QUEUE CAROUSEL)               */}
+      {/* ========================================================================== */}
+      {continueWatching.length > 0 && (() => {
+        const spotlight = continueWatching[0];
+        const sMedia = spotlight.media || {};
+        const sEp = spotlight.episode;
+        const sDuration = spotlight.durationSeconds || ((sEp?.durationalMinutes || sMedia.durationalMinutes || 0) * 60);
+        const sCurrentSec = spotlight.currentTimeSeconds || 0;
+        const sProgress = spotlight.progressPercentage ?? (sDuration > 0 ? Math.min(100, Math.round((sCurrentSec / sDuration) * 100)) : 0);
+        const sTitle = sMedia.title || "Kino";
+        const sEpLabel = sEp ? `${sEp.episodeNumber}-qism: ${sEp.title || ''}` : null;
+        const sRemaining = Math.max(0, Math.round((sDuration - sCurrentSec) / 60));
+        const queueList = continueWatching.slice(1);
 
-          <div className="continue-carousel-container">
-            <div className="continue-track">
-              {continueWatching.map((item: any, index: number) => {
-                const media = item.media || {};
-                const episode = item.episode;
-                const durationSeconds = item.durationSeconds || ((episode?.durationalMinutes || media.durationalMinutes || 0) * 60);
-                const currentSec = item.currentTimeSeconds || 0;
-                const progress = item.progressPercentage ?? (durationSeconds > 0 ? Math.min(100, Math.round((currentSec / durationSeconds) * 100)) : 0);
-                const title = media.title || "Kino";
-                const epLabel = episode ? `${episode.episodeNumber}-qism` : null;
-                const remainingMinutes = Math.max(0, Math.round((durationSeconds - currentSec) / 60));
+        return (
+          <section className="continue-watching-section animate-slide-up">
+            <div className="continue-watching-header">
+              <div className="continue-title-group">
+                <span className="continue-eyebrow">
+                  <span className="pulse-dot"></span> TOMOSHANI DAVOM ETTIRISH
+                </span>
+                <h2 className="continue-main-title">
+                  <span className="continue-icon">🔥</span> Siz to'xtagan joydan davom eting
+                </h2>
+              </div>
+              <div className="continue-counter-pill">
+                <span>⚡️ {continueWatching.length} ta kino jarayonda</span>
+              </div>
+            </div>
 
-                return (
-                  <div
-                    key={item.id}
-                    className="continue-movie-card"
-                    onClick={() => handleResumeWatching(item)}
-                    title={`${title} - davom ettirish`}
-                  >
-                    {/* Top Order Badge & Remove Button */}
-                    <div className="continue-card-top-bar">
-                      <span className="continue-order-badge">#{index + 1}</span>
-                      <button
-                        className="continue-remove-btn"
-                        onClick={(e) => handleRemoveHistory(e, item.id)}
-                        title="Tarixdan o'chirish"
-                        aria-label="Tarixdan o'chirish"
-                      >
-                        ✕
-                      </button>
+            {/* UNIFIED 2-COLUMN DESKTOP GRID (SPOTLIGHT HERO + QUEUE PANEL) */}
+            <div className={`continue-unified-grid ${queueList.length > 0 ? 'has-queue' : ''}`}>
+              {/* 1. SPOTLIGHT HERO CARD */}
+              <div className="continue-spotlight-card">
+                <div 
+                  className="continue-spotlight-backdrop" 
+                  style={{ 
+                    backgroundImage: `url(${sEp?.thumbnailUrl || sMedia.thumbnailUrl || "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?auto=format&fit=crop&w=800&q=80"})` 
+                  }} 
+                />
+                <div className="continue-spotlight-overlay" />
+
+                <div className="continue-spotlight-content">
+                  {/* Poster */}
+                  <div className="continue-spotlight-poster" onClick={() => handleResumeWatching(spotlight)}>
+                    <img
+                      src={sEp?.thumbnailUrl || sMedia.thumbnailUrl || "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?auto=format&fit=crop&w=400&q=80"}
+                      alt={sTitle}
+                    />
+                    <div className="continue-spotlight-play-badge">
+                      <svg viewBox="0 0 24 24" fill="currentColor">
+                        <polygon points="6 4 20 12 6 20 6 4" />
+                      </svg>
                     </div>
+                    <div className="continue-spotlight-pct">{sProgress}%</div>
+                  </div>
 
-                    {/* Thumbnail Image with Badges & Progress */}
-                    <div className="continue-poster-wrap">
-                      <img
-                        src={episode?.thumbnailUrl || media.thumbnailUrl || "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?auto=format&fit=crop&w=400&q=80"}
-                        alt={title}
-                        loading="lazy"
-                      />
-
-                      {/* Type Badge */}
-                      <span className={`continue-type-pill ${media.isFilm ? 'type-film' : 'type-serial'}`}>
-                        {media.isFilm ? 'KINO' : (epLabel || 'SERIAL')}
+                  {/* Details */}
+                  <div className="continue-spotlight-info">
+                    <div className="continue-spotlight-tags">
+                      <span className="continue-hero-status-pill">
+                        🔥 Eng oxirgi ko'rilgan
                       </span>
-
-                      {/* Level Badge */}
-                      {media.level && (
+                      <span className={`continue-type-pill ${sMedia.isFilm ? 'type-film' : 'type-serial'}`}>
+                        {sMedia.isFilm ? '🎬 KINO' : (sEp ? `📺 ${sEp.episodeNumber}-QISM` : '📺 SERIAL')}
+                      </span>
+                      <span className="continue-lang-pill">
+                        {sMedia.languageId === 3 ? '🇷🇺 Rus tili' : '🇬🇧 Ingliz tili'}
+                      </span>
+                      {sMedia.level && (
                         <span className="continue-level-pill">
-                          {media.level}
+                          ⚡️ {sMedia.level}
                         </span>
                       )}
+                    </div>
 
-                      {/* Center Play Overlay */}
-                      <div className="continue-play-overlay">
-                        <svg viewBox="0 0 24 24" fill="currentColor">
+                    <h3 className="continue-spotlight-title" onClick={() => handleResumeWatching(spotlight)}>
+                      {sTitle}
+                    </h3>
+                    {sEpLabel && (
+                      <div className="continue-spotlight-ep">{sEpLabel}</div>
+                    )}
+
+                    {/* Progress bar with glowing head */}
+                    <div className="continue-spotlight-progress-wrap">
+                      <div className="continue-spotlight-progress-track">
+                        <div 
+                          className="continue-spotlight-progress-bar"
+                          style={{ width: `${Math.max(4, sProgress)}%` }}
+                        >
+                          <span className="continue-spotlight-glow-head"></span>
+                        </div>
+                      </div>
+                      <div className="continue-spotlight-time-row">
+                        <span className="continue-spotlight-time">
+                          ⏱️ {formatSecondsToMMSS(sCurrentSec)} / {sDuration > 0 ? formatSecondsToMMSS(sDuration) : '--:--'}
+                        </span>
+                        <span className="continue-spotlight-remaining">
+                          {sRemaining > 0 ? `⏳ ${sRemaining} daqiqa qoldi` : 'Oz qoldi'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Action Buttons */}
+                    <div className="continue-spotlight-actions">
+                      <button
+                        className="btn-continue-resume"
+                        onClick={() => handleResumeWatching(spotlight)}
+                      >
+                        <svg viewBox="0 0 24 24" fill="currentColor" width="18" height="18">
                           <polygon points="6 4 20 12 6 20 6 4" />
                         </svg>
-                      </div>
+                        <span>Davom ettirish ({formatSecondsToMMSS(sCurrentSec)} dan)</span>
+                      </button>
 
-                      {/* In-poster Progress Bar at bottom */}
-                      <div className="continue-progress-bg">
-                        <div
-                          className="continue-progress-fill"
-                          style={{ width: `${Math.max(3, progress)}%` }}
-                        />
-                      </div>
-                    </div>
+                      <button
+                        className="btn-continue-restart"
+                        onClick={() => handleResumeWatching(spotlight, true)}
+                        title="Boshidan boshlash"
+                      >
+                        <span>🔄 Boshidan ko'rish</span>
+                      </button>
 
-                    {/* Meta info below image */}
-                    <div className="continue-meta-info">
-                      <h4 className="continue-card-title">
-                        {title}
-                        {epLabel && <span className="continue-card-ep"> · {epLabel}</span>}
-                      </h4>
-                      <div className="continue-stats-row">
-                        <span className="continue-timestamp">
-                          {formatSecondsToMMSS(currentSec)} / {durationSeconds > 0 ? formatSecondsToMMSS(durationSeconds) : '--:--'}
-                        </span>
-                        <span className="continue-pct-badge">{progress}%</span>
-                      </div>
-                      <span className="continue-remaining-text">
-                        {remainingMinutes > 0 ? `${remainingMinutes} daq qoldi` : 'Oz qoldi'}
-                      </span>
+                      <button
+                        className="btn-continue-dismiss"
+                        onClick={(e) => handleRemoveHistory(e, spotlight.id)}
+                        title="Tarixdan o'chirish"
+                      >
+                        <span>✕ O'chirish</span>
+                      </button>
                     </div>
                   </div>
-                );
-              })}
+                </div>
+              </div>
+
+              {/* 2. QUEUE PANEL (SIDEBAR ON DESKTOP, LIST ON MOBILE) */}
+              {queueList.length > 0 && (
+                <div className="continue-queue-panel">
+                  <div className="continue-queue-header">
+                    <span className="continue-queue-heading">
+                      <span>📋</span> Navbatdagilar
+                    </span>
+                    <span className="continue-queue-badge">{queueList.length} ta</span>
+                  </div>
+                  <div className="continue-queue-list">
+                    {queueList.map((item: any, qIdx: number) => {
+                      const qMedia = item.media || {};
+                      const qEp = item.episode;
+                      const qDuration = item.durationSeconds || ((qEp?.durationalMinutes || qMedia.durationalMinutes || 0) * 60);
+                      const qCurrentSec = item.currentTimeSeconds || 0;
+                      const qProgress = item.progressPercentage ?? (qDuration > 0 ? Math.min(100, Math.round((qCurrentSec / qDuration) * 100)) : 0);
+                      const qTitle = qMedia.title || "Kino";
+                      const qEpLabel = qEp ? `${qEp.episodeNumber}-qism` : null;
+                      const qRemaining = Math.max(0, Math.round((qDuration - qCurrentSec) / 60));
+
+                      return (
+                        <div
+                          key={item.id}
+                          className="continue-queue-item"
+                          onClick={() => handleResumeWatching(item)}
+                          title={`${qTitle} - davom ettirish`}
+                        >
+                          <div className="continue-queue-item-thumb">
+                            <img
+                              src={qEp?.thumbnailUrl || qMedia.thumbnailUrl || "https://images.unsplash.com/photo-1440404653325-ab127d49abc1?auto=format&fit=crop&w=400&q=80"}
+                              alt={qTitle}
+                              loading="lazy"
+                            />
+                            <div className="continue-queue-item-play-overlay">
+                              <svg viewBox="0 0 24 24" fill="currentColor">
+                                <polygon points="6 4 20 12 6 20 6 4" />
+                              </svg>
+                            </div>
+                            <div className="continue-queue-item-mini-progress">
+                              <div
+                                className="continue-queue-item-mini-fill"
+                                style={{ width: `${Math.max(4, qProgress)}%` }}
+                              />
+                            </div>
+                          </div>
+
+                          <div className="continue-queue-item-info">
+                            <div className="continue-queue-item-title">
+                              #{qIdx + 2} {qTitle}
+                            </div>
+                            <div className="continue-queue-item-meta">
+                              {qEpLabel && <span>{qEpLabel} •</span>}
+                              <span className="continue-queue-item-remaining">
+                                {qRemaining > 0 ? `⏳ ${qRemaining} daq` : 'Oz qoldi'}
+                              </span>
+                              <span>• {qProgress}%</span>
+                              <span style={{ fontSize: '10px', opacity: 0.85 }}>
+                                {qMedia.languageId === 3 ? '🇷🇺 RU' : '🇬🇧 EN'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="continue-queue-item-actions">
+                            <button
+                              className="continue-queue-item-btn-play"
+                              onClick={(e) => { e.stopPropagation(); handleResumeWatching(item); }}
+                              title="Davom ettirish"
+                            >
+                              <svg viewBox="0 0 24 24" fill="currentColor" width="13" height="13">
+                                <polygon points="6 4 20 12 6 20 6 4" />
+                              </svg>
+                            </button>
+                            <button
+                              className="continue-queue-item-btn-remove"
+                              onClick={(e) => handleRemoveHistory(e, item.id)}
+                              title="Tarixdan o'chirish"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-          </div>
-        </section>
-      )}
+          </section>
+        );
+      })()}
+
+      {/* ========================================================================== */}
+      {/* CATEGORY & GENRE CHIPS BAR (HORIZONTAL SCROLL)                             */}
+      {/* ========================================================================== */}
+      <div className="category-chips-bar">
+        {/* All Categories Chip */}
+        <button
+          className={`category-chip ${selectedCategories.length === 0 && selectedType === 'all' ? 'active' : ''}`}
+          onClick={() => {
+            setSelectedCategories([]);
+            setSelectedType('all');
+          }}
+        >
+          <span>🌟 Barchasi</span>
+          <span className="category-chip-count">{movies.length}</span>
+        </button>
+
+        {/* Type: Film Chip */}
+        <button
+          className={`category-chip ${selectedType === 'film' ? 'active' : ''}`}
+          onClick={() => setSelectedType(prev => prev === 'film' ? 'all' : 'film')}
+        >
+          <span>🎬 Faqat Kinolar</span>
+          <span className="category-chip-count">{movies.filter(m => m.isFilm).length}</span>
+        </button>
+
+        {/* Type: Serial Chip */}
+        <button
+          className={`category-chip ${selectedType === 'serial' ? 'active' : ''}`}
+          onClick={() => setSelectedType(prev => prev === 'serial' ? 'all' : 'serial')}
+        >
+          <span>📺 Seriallar</span>
+          <span className="category-chip-count">{movies.filter(m => !m.isFilm).length}</span>
+        </button>
+
+        {/* Genres Chips */}
+        {categories.map(cat => {
+          const isCatActive = selectedCategories.includes(cat.id);
+          const icon = getCategoryIcon(cat.name);
+          const catCount = movies.filter(m => Array.isArray(m.categoryIds) && m.categoryIds.includes(cat.id)).length;
+          return (
+            <button
+              key={cat.id}
+              className={`category-chip ${isCatActive ? 'active' : ''}`}
+              onClick={() => toggleCategory(cat.id)}
+            >
+              <span>{icon} {cat.name}</span>
+              {catCount > 0 && <span className="category-chip-count">{catCount}</span>}
+            </button>
+          );
+        })}
+      </div>
 
       <div className="movies-layout">
         {/* Filters Sidebar */}

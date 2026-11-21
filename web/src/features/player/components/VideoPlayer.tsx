@@ -14,6 +14,7 @@ interface VideoPlayerProps {
   isAnalysisOpen?: boolean;
   onFullscreenChange?: (isFullscreen: boolean) => void;
   onOpenAiChat?: () => void;
+  isMobile?: boolean;
 }
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
@@ -29,7 +30,8 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   onToggleAnalysis,
   isAnalysisOpen,
   onFullscreenChange,
-  onOpenAiChat
+  onOpenAiChat,
+  isMobile
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -121,7 +123,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
   const [isScrubbing, setIsScrubbing] = useState(false);
   const scrubbingTimerRef = useRef<any>(null);
 
-  const handleScrubStart = useCallback(() => {
+  const handleScrubStart = useCallback((e?: any) => {
+    if (!showControlsRef.current) {
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
+      return;
+    }
     if (scrubbingTimerRef.current) clearTimeout(scrubbingTimerRef.current);
     setIsScrubbing(true);
   }, []);
@@ -522,10 +529,12 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       }
       setIsLoading(false);
       updateBufferedAmount();
+      updateVideoMetrics();
     }
   };
 
   const handleProgressChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!showControlsRef.current) return;
     const newTime = Number(e.target.value);
     if (!isScrubbing) {
       setIsScrubbing(true);
@@ -735,9 +744,67 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
     };
   }, [isFullscreen, onFullscreenChange]);
 
+  // Dynamically calculate video letterbox bounds and dimensions
+  const updateVideoMetrics = useCallback(() => {
+    const video = videoRef.current;
+    const container = containerRef.current;
+    if (!video || !container) return;
+
+    const cWidth = container.clientWidth;
+    const isMobilePortraitDrawer = Boolean(
+      isFullscreen &&
+      isAnalysisOpen &&
+      (isMobile || (typeof window !== 'undefined' && window.innerWidth <= 768) || (typeof window !== 'undefined' && window.innerHeight >= window.innerWidth))
+    );
+    const cHeight = isMobilePortraitDrawer ? container.clientHeight * 0.5 : container.clientHeight;
+    const vWidth = video.videoWidth || 16;
+    const vHeight = video.videoHeight || 9;
+
+    if (cWidth === 0 || cHeight === 0) return;
+
+    const containerRatio = cWidth / cHeight;
+    const videoRatio = vWidth / vHeight;
+
+    let letterboxBottom = 0;
+    let renderedHeight = cHeight;
+
+    if (containerRatio < videoRatio) {
+      // Container is taller than video (letterboxing on top and bottom)
+      renderedHeight = cWidth / videoRatio;
+      letterboxBottom = (cHeight - renderedHeight) / 2;
+    }
+
+    container.style.setProperty('--video-rendered-height', `${Math.round(renderedHeight)}px`);
+    container.style.setProperty('--video-letterbox-bottom', `${Math.round(letterboxBottom)}px`);
+  }, [isFullscreen, isAnalysisOpen, isMobile]);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    updateVideoMetrics();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        updateVideoMetrics();
+      });
+      ro.observe(container);
+    }
+
+    window.addEventListener('resize', updateVideoMetrics);
+    window.addEventListener('orientationchange', updateVideoMetrics);
+
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateVideoMetrics);
+      window.removeEventListener('orientationchange', updateVideoMetrics);
+    };
+  }, [updateVideoMetrics]);
+
   return (
     <div
-      className={`custom-video-container ${isFullscreen ? 'fullscreen' : ''} ${showControls ? 'show-controls' : 'hide-controls'} ${isScrubbing ? 'is-scrubbing' : ''}`}
+      className={`custom-video-container ${isFullscreen ? 'fullscreen' : ''} ${showControls ? 'show-controls' : 'hide-controls'} ${isScrubbing ? 'is-scrubbing' : ''} ${isFullscreen && isAnalysisOpen ? 'has-drawer-open' : ''} ${isMobile ? 'is-mobile-view' : ''}`}
       ref={containerRef}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
@@ -843,10 +910,24 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
       <div 
         className="video-controls" 
         onClick={(e) => {
+          if (!showControlsRef.current) {
+            e.stopPropagation();
+            setShowControls(true);
+            showControlsRef.current = true;
+            resetControlsTimeout();
+            return;
+          }
           e.stopPropagation();
           resetControlsTimeout();
         }}
-        onTouchStart={() => {
+        onTouchStart={(e) => {
+          if (!showControlsRef.current) {
+            e.stopPropagation();
+            setShowControls(true);
+            showControlsRef.current = true;
+            resetControlsTimeout();
+            return;
+          }
           touchHandledRecentlyRef.current = true;
           resetControlsTimeout();
         }}
@@ -854,27 +935,33 @@ const VideoPlayer: React.FC<VideoPlayerProps> = ({
         {/* Fullscreen Top Bar with Safe Area & Telegram Clearance */}
         {isFullscreen && (
           <div className="fullscreen-top-bar">
-            <button
-              type="button"
-              className="fullscreen-top-back-btn"
-              onClick={toggleFullscreen}
-              title="To'liq ekrandan chiqish"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="19" y1="12" x2="5" y2="12"></line>
-                <polyline points="12 19 5 12 12 5"></polyline>
-              </svg>
-              <span>Chiqish</span>
-            </button>
+            <div className="fullscreen-top-left">
+              <button
+                type="button"
+                className="fullscreen-top-back-btn"
+                onClick={toggleFullscreen}
+                title="To'liq ekrandan chiqish"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="19" y1="12" x2="5" y2="12"></line>
+                  <polyline points="12 19 5 12 12 5"></polyline>
+                </svg>
+                <span>Chiqish</span>
+              </button>
+            </div>
 
-            {title && (
-              <div className="fullscreen-top-title" title={title}>
-                {title}
-              </div>
-            )}
+            <div className="fullscreen-top-center">
+              {title && (
+                <div className="fullscreen-top-title" title={title}>
+                  {title}
+                </div>
+              )}
+            </div>
 
-            {/* Telegram Header clearance spacer to avoid covering native X and ... */}
-            <div className="fullscreen-tg-spacer" />
+            <div className="fullscreen-top-right">
+              {/* Telegram Header clearance spacer to avoid covering native X and ... */}
+              <div className="fullscreen-tg-spacer" />
+            </div>
           </div>
         )}
 

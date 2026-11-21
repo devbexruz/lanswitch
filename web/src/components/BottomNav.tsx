@@ -57,23 +57,17 @@ export default function BottomNav({ role, activeTab, onChangeTab, badgeCount = 0
         <div>
           {/* Logo & Brand */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '0 8px', marginBottom: '28px' }}>
-            <div
+            <img
+              src="/favicon.svg"
+              alt="Lanswitch"
               style={{
-                width: '42px',
-                height: '42px',
-                borderRadius: '14px',
-                background: 'var(--primary-blue)',
-                color: '#fff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: 900,
-                fontSize: '22px',
-                boxShadow: '0 4px 12px rgba(37, 99, 235, 0.25)'
+                width: '44px',
+                height: '44px',
+                objectFit: 'contain',
+                flexShrink: 0,
+                filter: 'drop-shadow(0 4px 10px rgba(139, 92, 246, 0.35))'
               }}
-            >
-              L
-            </div>
+            />
             <div>
               <div style={{ fontSize: '20px', fontWeight: 900, color: 'var(--text-navy)', letterSpacing: '-0.5px', lineHeight: 1.1 }}>
                 LANSWITCH

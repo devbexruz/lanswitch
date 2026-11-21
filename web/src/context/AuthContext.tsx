@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import type { ReactNode } from 'react';
+import { isTelegramWebApp } from '../utils/telegram';
 
 interface User {
   id: number;
@@ -12,11 +13,15 @@ interface User {
   createdAt: string;
   balance?: number;
   hasReceivedInitialBonus?: boolean;
+  isBlocked?: boolean;
+  blockReason?: string;
+  blockedAt?: string;
 }
 
 interface AuthContextType {
   user: User | null;
   isAuthenticated: boolean;
+  isAuthLoading: boolean;
   hasSubscription: boolean;
   hasPriorSubscription: boolean;
   subscription: any | null;
@@ -45,6 +50,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return null;
     }
   });
+
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(() => {
+    // 1. Agar foydalanuvchi ma'lumotlari localStorage da mavjud bo'lsa, kutish shart emas
+    try {
+      const saved = localStorage.getItem('lanswitch_user');
+      if (saved && JSON.parse(saved)?.id) {
+        return false;
+      }
+    } catch {}
+
+    // 2. Agar token bo'lsa, Telegram WebApp bo'lsa yoki telegram query parametrlari bo'lsa, tekshirish tugashini kutish kerak
+    try {
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      const isTg = isTelegramWebApp();
+      const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+      const hasTgParam = Boolean(params?.get('telegram_id') || params?.get('user_id'));
+      if (token || isTg || hasTgParam) {
+        return true;
+      }
+    } catch {}
+
+    // 3. Mehmon foydalanuvchi uchun kutish yo'q — darhol false
+    return false;
+  });
+
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [subscription, setSubscription] = useState<any | null>(null);
   const [hasSubscription, setHasSubscription] = useState<boolean>(() => {
@@ -58,6 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return false;
   });
   const [hasPriorSubscription, setHasPriorSubscription] = useState<boolean>(false);
+  const [blockedState, setBlockedState] = useState<{ isBlocked: boolean; reason?: string } | null>(null);
 
   const [canClaimBonus, setCanClaimBonus] = useState<boolean>(false);
   const [bonusAmount, setBonusAmount] = useState<number>(25000);
@@ -182,6 +213,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           });
           if (autoRes.ok) {
             const data = await autoRes.json();
+            if (data.user?.isBlocked) {
+              setBlockedState({ isBlocked: true, reason: data.user.blockReason || 'Hisobingiz bloklangan' });
+              setUser(null);
+              localStorage.removeItem('lanswitch_user');
+              localStorage.removeItem('lanswitch_token');
+              localStorage.removeItem('token');
+              return;
+            }
             if (data.user) {
               setUser(data.user);
               localStorage.setItem('lanswitch_user', JSON.stringify(data.user));
@@ -191,6 +230,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               localStorage.setItem('token', data.accessToken);
             }
             return;
+          } else if (autoRes.status === 403) {
+            const errData = await autoRes.json().catch(() => ({}));
+            if (errData.code === 'USER_BLOCKED') {
+              setBlockedState({ isBlocked: true, reason: errData.reason || 'Hisobingiz bloklangan' });
+              setUser(null);
+              localStorage.removeItem('lanswitch_user');
+              localStorage.removeItem('lanswitch_token');
+              localStorage.removeItem('token');
+              return;
+            }
           }
         } catch (e) {
           console.warn('Auto login error:', e);
@@ -198,18 +247,44 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       // 2. Standart /api/users/me tekshirish
-      const response = await fetch('/api/users/me');
-      if (response.ok) {
-        const userData = await response.json();
-        setUser(userData);
-        localStorage.setItem('lanswitch_user', JSON.stringify(userData));
-      } else if (response.status === 401) {
-        setUser(null);
-        localStorage.removeItem('lanswitch_user');
-        localStorage.removeItem('lanswitch_token');
+      const token = localStorage.getItem('token') || localStorage.getItem('lanswitch_token');
+      if (token || user) {
+        const response = await fetch('/api/users/me', {
+          headers: token ? { 'Authorization': `Bearer ${token}` } : {}
+        });
+        if (response.ok) {
+          const userData = await response.json();
+          if (userData.isBlocked) {
+            setBlockedState({ isBlocked: true, reason: userData.blockReason || 'Hisobingiz bloklangan' });
+            setUser(null);
+            localStorage.removeItem('lanswitch_user');
+            localStorage.removeItem('lanswitch_token');
+            localStorage.removeItem('token');
+            return;
+          }
+          setUser(userData);
+          localStorage.setItem('lanswitch_user', JSON.stringify(userData));
+        } else if (response.status === 403) {
+          const errData = await response.json().catch(() => ({}));
+          if (errData.code === 'USER_BLOCKED') {
+            setBlockedState({ isBlocked: true, reason: errData.reason || 'Hisobingiz bloklangan' });
+            setUser(null);
+            localStorage.removeItem('lanswitch_user');
+            localStorage.removeItem('lanswitch_token');
+            localStorage.removeItem('token');
+            return;
+          }
+        } else if (response.status === 401) {
+          setUser(null);
+          localStorage.removeItem('lanswitch_user');
+          localStorage.removeItem('lanswitch_token');
+          localStorage.removeItem('token');
+        }
       }
     } catch (e) {
       console.error('Failed to fetch user', e);
+    } finally {
+      setIsAuthLoading(false);
     }
   };
 
@@ -218,12 +293,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     
     const handleAuthFailed = () => {
       setUser(null);
+      setSubscription(null);
+      setHasSubscription(false);
       localStorage.removeItem('lanswitch_user');
       localStorage.removeItem('lanswitch_token');
+      localStorage.removeItem('token');
+      localStorage.removeItem('lanswitch_last_route');
+      setIsAuthLoading(false);
+    };
+
+    const handleUserBlocked = (e: any) => {
+      setBlockedState({ isBlocked: true, reason: e.detail?.reason || 'Hisobingiz administrator tomonidan bloklangan' });
+      setUser(null);
+      setSubscription(null);
+      setHasSubscription(false);
+      localStorage.removeItem('lanswitch_user');
+      localStorage.removeItem('lanswitch_token');
+      localStorage.removeItem('token');
+      localStorage.removeItem('lanswitch_last_route');
+      setIsAuthLoading(false);
     };
     
     window.addEventListener('auth-failed', handleAuthFailed);
-    return () => window.removeEventListener('auth-failed', handleAuthFailed);
+    window.addEventListener('user-blocked', handleUserBlocked);
+    return () => {
+      window.removeEventListener('auth-failed', handleAuthFailed);
+      window.removeEventListener('user-blocked', handleUserBlocked);
+    };
   }, []);
 
   const login = async () => {
@@ -241,6 +337,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setHasSubscription(false);
     localStorage.removeItem('lanswitch_user');
     localStorage.removeItem('lanswitch_token');
+    localStorage.removeItem('token');
+    localStorage.removeItem('lanswitch_last_route');
+    setIsAuthLoading(false);
   };
 
   const setRole = async (newRole: 'Student' | 'Teacher') => {
@@ -292,6 +391,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     <AuthContext.Provider value={{
         user,
         isAuthenticated: !!user,
+        isAuthLoading,
         hasSubscription,
         hasPriorSubscription,
         subscription,
@@ -309,6 +409,111 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         checkAuth
       }}>
       {children}
+
+      {blockedState?.isBlocked && (
+        <div style={{
+          position: 'fixed',
+          inset: 0,
+          background: 'rgba(7, 11, 20, 0.96)',
+          backdropFilter: 'blur(20px)',
+          zIndex: 999999,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '20px'
+        }}>
+          <div style={{
+            background: 'rgba(15, 23, 42, 0.95)',
+            border: '1.5px solid rgba(239, 68, 68, 0.4)',
+            borderRadius: '24px',
+            maxWidth: '480px',
+            width: '100%',
+            padding: '36px 28px',
+            textAlign: 'center',
+            boxShadow: '0 25px 60px rgba(0,0,0,0.8), 0 0 40px rgba(239, 68, 68, 0.15)'
+          }}>
+            <div style={{
+              width: '72px',
+              height: '72px',
+              borderRadius: '50%',
+              background: 'rgba(239, 68, 68, 0.15)',
+              border: '2px solid rgba(239, 68, 68, 0.3)',
+              color: '#ef4444',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              fontSize: '36px',
+              margin: '0 auto 20px'
+            }}>
+              ⛔️
+            </div>
+            <h2 style={{ color: '#fff', fontSize: '22px', fontWeight: 800, margin: '0 0 10px' }}>
+              Hisobingiz bloklangan
+            </h2>
+            <p style={{ color: '#94a3b8', fontSize: '14px', lineHeight: 1.6, margin: '0 0 20px' }}>
+              Sizning profilingiz administrator tomonidan bloklangan bo'lib, platforma va Telegram bot xizmatlaridan foydalanish cheklangan.
+            </p>
+            {blockedState.reason && (
+              <div style={{
+                background: 'rgba(239, 68, 68, 0.08)',
+                border: '1px solid rgba(239, 68, 68, 0.25)',
+                borderRadius: '14px',
+                padding: '14px 16px',
+                textAlign: 'left',
+                marginBottom: '24px'
+              }}>
+                <span style={{ fontSize: '12px', fontWeight: 700, color: '#fca5a5', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
+                  Bloklash sababi:
+                </span>
+                <p style={{ color: '#fecaca', fontSize: '14px', margin: '4px 0 0', fontWeight: 600 }}>
+                  "{blockedState.reason}"
+                </p>
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: '12px' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setBlockedState(null);
+                  logout();
+                  window.location.href = '/';
+                }}
+                style={{
+                  flex: 1,
+                  padding: '12px 20px',
+                  borderRadius: '12px',
+                  background: 'rgba(255, 255, 255, 0.1)',
+                  border: '1px solid rgba(255, 255, 255, 0.2)',
+                  color: '#fff',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                Chiqish
+              </button>
+              <a
+                href="https://t.me/lanswitchbot"
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  flex: 1,
+                  padding: '12px 20px',
+                  borderRadius: '12px',
+                  background: '#2563eb',
+                  color: '#fff',
+                  fontWeight: 700,
+                  textDecoration: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center'
+                }}
+              >
+                Admin bilan bog'lanish
+              </a>
+            </div>
+          </div>
+        </div>
+      )}
     </AuthContext.Provider>
   );
 }
