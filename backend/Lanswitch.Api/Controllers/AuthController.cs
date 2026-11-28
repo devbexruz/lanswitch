@@ -161,9 +161,12 @@ public class AuthController : ControllerBase
                 user.NativeLanguageId,
                 user.Role,
                 user.IsAdmin,
-                user.CreatedAt,
-                user.Balance,
-                user.HasReceivedInitialBonus
+                user.IsPremium,
+                user.PremiumPlanType,
+                user.PremiumExpiresAt,
+                user.SubscribersCount,
+                user.FollowingCount,
+                user.CreatedAt
             }
         });
     }

@@ -1,164 +1,223 @@
+'use client';
+
 import React, { useState } from 'react';
-import './Header.css';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useLanguage } from '../context/LanguageContext';
-import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import NotificationsModal from './NotificationsModal';
-import SubscriptionPlansModal from './SubscriptionPlansModal';
+import { 
+  Search, 
+  Upload, 
+  Sun, 
+  Moon, 
+  Bell, 
+  User as UserIcon, 
+  Menu, 
+  LogIn, 
+  LogOut, 
+  Sparkles,
+  BookOpen
+} from 'lucide-react';
+import './Header.css';
 
 interface HeaderProps {
   isSidebarExpanded: boolean;
+  toggleSidebar: () => void;
+  openUploadModal: () => void;
 }
 
-const Header: React.FC<HeaderProps> = ({ isSidebarExpanded }) => {
-  const { learningLanguage, setLearningLanguage, activeLearningLanguages } = useLanguage();
-  const { user, isAuthenticated, requireAuth } = useAuth();
+export default function Header({ isSidebarExpanded, toggleSidebar, openUploadModal }: HeaderProps) {
+  const router = useRouter();
+  const { learningLanguage, setLearningLanguage } = useLanguage();
+  const { user, isAuthenticated, logout, setShowAuthModal } = useAuth();
+  const { theme, toggleTheme } = useTheme();
+
+  const [searchQuery, setSearchQuery] = useState('');
   const [isNotifOpen, setIsNotifOpen] = useState(false);
-  const [isPlansOpen, setIsPlansOpen] = useState(false);
-  const [notifications, setNotifications] = useState<any[]>([]);
-  const navigate = useNavigate();
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
 
-  React.useEffect(() => {
-    if (isAuthenticated) {
-      fetchNotifications();
-      const interval = setInterval(fetchNotifications, 30000); // Poll every 30s
-      return () => clearInterval(interval);
-    }
-  }, [isAuthenticated]);
-
-  const fetchNotifications = async () => {
-    try {
-      const res = await fetch('/api/notification');
-      if (res.ok) {
-        const data = await res.json();
-        setNotifications(data);
-      }
-    } catch (e) {
-      console.error(e);
+  const handleSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (searchQuery.trim()) {
+      router.push(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
     }
   };
 
-  const hasUnread = notifications.some(n => !n.isRead);
-
   return (
-    <header className="dashboard-header">
-      <div className="header-left">
-        {!isSidebarExpanded && (
-           <div className="nav-brand header-brand">
-             Lan<span className="accent">switch</span>
-           </div>
-        )}
-        {isSidebarExpanded && (
-           <div className="nav-brand header-brand" style={{marginLeft: '10px'}}>
-             Lan<span className="accent">switch</span>
-           </div>
-        )}
-      </div>
+    <header className="dashboard-header flex items-center justify-between px-4 py-3 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 sticky top-0 z-40">
       
-      <div className="search-container">
-        <div className="search-bar glass-panel">
-          <svg className="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input type="text" placeholder="Qidirish..." />
-        </div>
-      </div>
-
-      <div className="header-actions">
-        {/* Language Switcher */}
-        <div className="language-switcher glass-panel" style={{display: 'flex', padding: '4px', borderRadius: '20px', marginRight: '10px', alignItems: 'center'}}>
-          {activeLearningLanguages.includes('en') && (
-            <button 
-              className={`lang-btn ${learningLanguage === 'en' ? 'active' : ''}`}
-              onClick={() => setLearningLanguage('en')}
-              style={{display: 'flex', alignItems: 'center', padding: '4px 12px', border: 'none', background: learningLanguage === 'en' ? 'var(--accent-secondary)' : 'transparent', color: learningLanguage === 'en' ? '#000' : 'white', borderRadius: '16px', cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', transition: 'all 0.2s'}}
-            >
-              <img src="https://flagcdn.com/w20/gb.png" alt="UK" style={{width: '16px', marginRight: '6px', borderRadius: '2px'}} /> Ingliz
-            </button>
-          )}
-          {activeLearningLanguages.includes('ru') && (
-            <button 
-              className={`lang-btn ${learningLanguage === 'ru' ? 'active' : ''}`}
-              onClick={() => setLearningLanguage('ru')}
-              style={{display: 'flex', alignItems: 'center', padding: '4px 12px', border: 'none', background: learningLanguage === 'ru' ? 'var(--accent-secondary)' : 'transparent', color: learningLanguage === 'ru' ? '#000' : 'white', borderRadius: '16px', cursor: 'pointer', fontWeight: 600, fontSize: '0.9rem', transition: 'all 0.2s'}}
-            >
-              <img src="https://flagcdn.com/w20/ru.png" alt="RU" style={{width: '16px', marginRight: '6px', borderRadius: '2px'}} /> Rus
-            </button>
-          )}
-        </div>
-
-        {/* Tariflar / Obuna Button */}
-        <button
-          className="btn"
-          onClick={() => setIsPlansOpen(true)}
-          style={{
-            background: 'linear-gradient(135deg, rgba(234, 179, 8, 0.2), rgba(245, 158, 11, 0.3))',
-            border: '1px solid rgba(234, 179, 8, 0.5)',
-            color: '#fef08a',
-            padding: '6px 14px',
-            borderRadius: '20px',
-            fontWeight: 700,
-            fontSize: '0.85rem',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-            cursor: 'pointer',
-            marginRight: '6px'
-          }}
-          title="Tariflar va Obuna"
+      {/* Left: Menu & Brand */}
+      <div className="flex items-center gap-3">
+        <button 
+          onClick={toggleSidebar}
+          className="p-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          title="Menyuni ochish/yopish"
         >
-          <span>👑</span> Tariflar
+          <Menu className="w-5 h-5" />
         </button>
 
-        <SubscriptionPlansModal
-          isOpen={isPlansOpen}
-          onClose={() => setIsPlansOpen(false)}
-        />
+        <Link href="/" className="flex items-center gap-2 font-black text-xl tracking-tight text-blue-600 dark:text-blue-400">
+          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-sm shadow-md shadow-blue-500/20">
+            ▶
+          </div>
+          <span className="font-display">Lan<span className="text-slate-900 dark:text-white">switch</span></span>
+        </Link>
+      </div>
 
-        {isAuthenticated ? (
-          <>
-            <div style={{ position: 'relative' }}>
-              <button className="icon-btn" title="Bildirishnomalar" onClick={() => setIsNotifOpen(!isNotifOpen)}>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
-                  <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
-                </svg>
-                {hasUnread && <span className="notification-dot"></span>}
-              </button>
-              <NotificationsModal 
-                isOpen={isNotifOpen} 
-                onClose={() => setIsNotifOpen(false)} 
-                notifications={notifications}
-                onMarkAsRead={async (id) => {
-                  await fetch(`/api/notification/${id}/read`, { method: 'POST' });
-                  fetchNotifications();
-                }}
-                onMarkAllAsRead={async () => {
-                  await fetch(`/api/notification/read-all`, { method: 'POST' });
-                  fetchNotifications();
-                }}
-              />
-            </div>
-
-            <button className="profile-btn" title="Profil" onClick={() => navigate('/profile')}>
-              <div className="profile-img-wrapper">
-                <img src={user?.profileImage || `https://ui-avatars.com/api/?name=${user?.fullName || 'User'}&background=0d3b66&color=faf0ca`} alt="Profil" />
-              </div>
+      {/* Middle: YouTube-style Search Bar */}
+      <form onSubmit={handleSearchSubmit} className="flex-1 max-w-xl mx-4">
+        <div className="flex items-center w-full rounded-full border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 px-4 py-2 focus-within:ring-2 focus-within:ring-blue-500 transition shadow-inner">
+          <Search className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
+          <input
+            type="text"
+            placeholder="Video, mavzu yoki taglar bo'yicha qidirish..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="w-full bg-transparent text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="text-xs text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 ml-2"
+            >
+              ✕
             </button>
-          </>
-        ) : (
-          <button 
-            className="btn btn-primary" 
-            onClick={() => requireAuth(() => {})}
-            style={{ padding: '8px 20px', borderRadius: '20px', fontSize: '0.9rem' }}
+          )}
+        </div>
+      </form>
+
+      {/* Right: Actions */}
+      <div className="flex items-center gap-2 sm:gap-3">
+        
+        {/* Language switch */}
+        <div className="hidden sm:flex items-center p-1 rounded-full bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold">
+          <button
+            onClick={() => setLearningLanguage('en')}
+            className={`px-3 py-1 rounded-full transition ${
+              learningLanguage === 'en'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
           >
-            Tizimga kirish
+            EN
+          </button>
+          <button
+            onClick={() => setLearningLanguage('ru')}
+            className={`px-3 py-1 rounded-full transition ${
+              learningLanguage === 'ru'
+                ? 'bg-blue-600 text-white shadow-sm'
+                : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+            }`}
+          >
+            RU
+          </button>
+        </div>
+
+        {/* Upload Button */}
+        <button
+          onClick={openUploadModal}
+          className="flex items-center gap-2 px-3.5 py-2 rounded-full font-bold text-xs sm:text-sm bg-blue-600 hover:bg-blue-700 text-white transition shadow-sm"
+          title="Video yoki YouTube link qo'shish"
+        >
+          <Upload className="w-4 h-4" />
+          <span className="hidden sm:inline">+ Yuklash</span>
+        </button>
+
+        {/* Theme toggle */}
+        <button
+          onClick={toggleTheme}
+          className="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          title="Mavzuni o'zgartirish"
+        >
+          {theme === 'dark' ? <Sun className="w-5 h-5 text-amber-400" /> : <Moon className="w-5 h-5" />}
+        </button>
+
+        {/* Notifications */}
+        <button
+          onClick={() => setIsNotifOpen(true)}
+          className="p-2 rounded-full text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition relative"
+          title="Bildirishnomalar"
+        >
+          <Bell className="w-5 h-5" />
+        </button>
+
+        {/* User Profile / Login */}
+        {isAuthenticated && user ? (
+          <div className="relative">
+            <button
+              onClick={() => setIsProfileOpen(!isProfileOpen)}
+              className="flex items-center gap-2 p-1 pl-2 pr-3 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 transition border border-transparent hover:border-slate-200 dark:hover:border-slate-700"
+            >
+              <div className="w-8 h-8 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-600 dark:text-blue-300 font-bold flex items-center justify-center text-xs overflow-hidden">
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+                ) : (
+                  user.name.charAt(0).toUpperCase()
+                )}
+              </div>
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200 hidden md:inline max-w-[100px] truncate">
+                {user.name}
+              </span>
+            </button>
+
+            {isProfileOpen && (
+              <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xl py-2 z-50 animate-fadeIn">
+                <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-700">
+                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{user.name}</p>
+                  <p className="text-xs text-slate-400 truncate">@{user.username || 'user'}</p>
+                  {user.isPremium && (
+                    <span className="inline-flex items-center gap-1 mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">
+                      <Sparkles className="w-3 h-3" /> Creator Premium
+                    </span>
+                  )}
+                </div>
+
+                <Link
+                  href="/profile/me"
+                  onClick={() => setIsProfileOpen(false)}
+                  className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                >
+                  <UserIcon className="w-4 h-4 text-blue-600" />
+                  Mening Kanalim
+                </Link>
+
+                <Link
+                  href="/vocabulary"
+                  onClick={() => setIsProfileOpen(false)}
+                  className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition"
+                >
+                  <BookOpen className="w-4 h-4 text-emerald-600" />
+                  Saqlangan So'zlar
+                </Link>
+
+                <button
+                  onClick={() => {
+                    setIsProfileOpen(false);
+                    logout();
+                  }}
+                  className="w-full flex items-center gap-2 px-4 py-2.5 text-xs font-semibold text-red-600 hover:bg-red-50 dark:hover:bg-red-950/20 transition text-left"
+                >
+                  <LogOut className="w-4 h-4" />
+                  Chiqish
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <button
+            onClick={() => setShowAuthModal(true)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs bg-slate-900 dark:bg-white text-white dark:text-slate-900 hover:opacity-90 transition"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Kirish</span>
           </button>
         )}
       </div>
+
+      <NotificationsModal isOpen={isNotifOpen} onClose={() => setIsNotifOpen(false)} />
     </header>
   );
-};
-
-export default Header;
+}

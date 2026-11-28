@@ -7,236 +7,183 @@ public class AppDbContext : DbContext
 {
     public AppDbContext(DbContextOptions<AppDbContext> options) : base(options) { }
 
-    // Foydalanuvchilar va umumiy modellar
+    // 1. Foydalanuvchilar, Profillar va Xavfsizlik
     public DbSet<User> Users { get; set; }
+    public DbSet<UserFollow> UserFollows { get; set; }
     public DbSet<Language> Languages { get; set; }
     public DbSet<LearningLanguage> LearningLanguages { get; set; }
+    public DbSet<UserSession> UserSessions { get; set; }
+    public DbSet<AppNotification> AppNotifications { get; set; }
+
+    // 2. YouTube & Yuklangan Videolar, Pleylistlar (Serial / Tutorial / Playlist) va Teglar
     public DbSet<Category> Categories { get; set; }
     public DbSet<Media> Medias { get; set; }
-    public DbSet<Episode> Episodes { get; set; }
+    public DbSet<Playlist> Playlists { get; set; }
+    public DbSet<PlaylistItem> PlaylistItems { get; set; }
+    public DbSet<Tag> Tags { get; set; }
+    public DbSet<MediaTag> MediaTags { get; set; }
+    public DbSet<UserTagInterest> UserTagInterests { get; set; }
+    public DbSet<MediaDailyStat> MediaDailyStats { get; set; }
+
+    // 3. Subtitrlar, Vektor Qidiruv, Navbatli Embedding va AI Lug'at / Grammatika
     public DbSet<Subtitle> Subtitles { get; set; }
+    public DbSet<SubtitleEmbeddingChunk> SubtitleEmbeddingChunks { get; set; }
+    public DbSet<EmbeddingJob> EmbeddingJobs { get; set; }
     public DbSet<GrammarContext> GrammarContexts { get; set; }
     public DbSet<Gap> Gaps { get; set; }
     public DbSet<Word> Words { get; set; }
     public DbSet<WordTranslate> WordTranslates { get; set; }
     public DbSet<UserWord> UserWords { get; set; }
     public DbSet<UserGrammar> UserGrammars { get; set; }
-    public DbSet<UserSession> UserSessions { get; set; }
     public DbSet<SubtitleWord> SubtitleWords { get; set; }
+    public DbSet<MediaChatMessage> MediaChatMessages { get; set; }
+
+    // 4. Izohlar, Reaksiyalar va Ko'rish Tarixi
     public DbSet<Comment> Comments { get; set; }
     public DbSet<CommentLike> CommentLikes { get; set; }
     public DbSet<MediaLike> MediaLikes { get; set; }
     public DbSet<WatchHistory> WatchHistories { get; set; }
-    public DbSet<AppNotification> AppNotifications { get; set; }
-    public DbSet<EpisodeChatMessage> EpisodeChatMessages { get; set; }
-    public DbSet<MediaChatMessage> MediaChatMessages { get; set; }
-
-    // Telegram guruhlar va Uyga vazifalar (Lanswitch Classroom Engine)
-    public DbSet<TelegramGroup> TelegramGroups { get; set; }
-    public DbSet<GroupAdmin> GroupAdmins { get; set; }
-    public DbSet<GroupMember> GroupMembers { get; set; }
-    public DbSet<Assignment> Assignments { get; set; }
-    public DbSet<AssignmentItem> AssignmentItems { get; set; }
-    public DbSet<AssignmentItemSubmission> AssignmentItemSubmissions { get; set; }
-    public DbSet<ItemSubmissionAttachment> ItemSubmissionAttachments { get; set; }
-    public DbSet<TeacherHomeworkContext> TeacherHomeworkContexts { get; set; }
-    public DbSet<AiHomeworkDraft> AiHomeworkDrafts { get; set; }
-    public DbSet<GroupMessageContext> GroupMessageContexts { get; set; }
-
-    // Darslik kitoblar va Lug'at (Books & Vocabulary Engine)
-    public DbSet<Book> Books { get; set; }
-    public DbSet<BookPart> BookParts { get; set; }
-    public DbSet<BookUnit> BookUnits { get; set; }
-    public DbSet<BookWord> BookWords { get; set; }
-    public DbSet<CustomVocabularyCollection> CustomVocabularyCollections { get; set; }
-    public DbSet<CustomVocabularyWord> CustomVocabularyWords { get; set; }
-
-    // Obunalar va Tariflar (Subscriptions & Plans)
-    public DbSet<UserSubscription> UserSubscriptions { get; set; }
-    public DbSet<SubscriptionPlanConfig> SubscriptionPlanConfigs { get; set; }
-    public DbSet<SubscriptionPaymentRequest> SubscriptionPaymentRequests { get; set; }
-    public DbSet<SubscriptionLog> SubscriptionLogs { get; set; }
-    public DbSet<CardPaymentSetting> CardPaymentSettings { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
 
-        // UserSubscription
-        modelBuilder.Entity<UserSubscription>(entity =>
-        {
-            entity.HasOne(s => s.User)
-                .WithMany(u => u.Subscriptions)
-                .HasForeignKey(s => s.UserId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<SubscriptionPaymentRequest>(entity =>
-        {
-            entity.HasOne(r => r.User)
-                .WithMany()
-                .HasForeignKey(r => r.UserId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<SubscriptionLog>(entity =>
-        {
-            entity.HasOne(l => l.User)
-                .WithMany()
-                .HasForeignKey(l => l.UserId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        // Word indeksi
+        // Word unique index
         modelBuilder.Entity<Word>()
             .HasIndex(w => new { w.LanguageId, w.Text })
             .IsUnique();
 
-        // TelegramGroup
-        modelBuilder.Entity<TelegramGroup>(entity =>
+        // Media -> CreatorUser (NULL for YouTube videos, User.Id for uploaded videos)
+        modelBuilder.Entity<Media>(entity =>
         {
-            entity.HasIndex(g => g.TelegramChatId).IsUnique();
-            entity.HasOne(g => g.Owner)
-                .WithMany(u => u.OwnedGroups)
-                .HasForeignKey(g => g.OwnerId)
+            entity.HasIndex(m => m.YouTubeVideoId);
+            entity.HasIndex(m => m.SourceType);
+            entity.HasIndex(m => m.TrendingScore);
+            entity.HasIndex(m => m.PopularityScore);
+
+            entity.HasOne(m => m.CreatorUser)
+                .WithMany(u => u.UploadedMedias)
+                .HasForeignKey(m => m.CreatorUserId)
+                .OnDelete(DeleteBehavior.SetNull);
+        });
+
+        // Playlists (Type: Serial | Tutorial | Playlist)
+        modelBuilder.Entity<Playlist>(entity =>
+        {
+            entity.HasIndex(p => p.Type);
+            entity.HasOne(p => p.CreatorUser)
+                .WithMany(u => u.CreatedPlaylists)
+                .HasForeignKey(p => p.CreatorUserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(p => p.Language)
+                .WithMany()
+                .HasForeignKey(p => p.LanguageId)
                 .OnDelete(DeleteBehavior.Restrict);
         });
 
-        // GroupAdmin
-        modelBuilder.Entity<GroupAdmin>(entity =>
+        // PlaylistItems (Any Media can be added to a Playlist)
+        modelBuilder.Entity<PlaylistItem>(entity =>
         {
-            entity.HasIndex(ga => new { ga.GroupId, ga.UserId }).IsUnique();
-            entity.HasOne(ga => ga.Group)
-                .WithMany(g => g.Admins)
-                .HasForeignKey(ga => ga.GroupId)
+            entity.HasIndex(pi => new { pi.PlaylistId, pi.MediaId }).IsUnique();
+            entity.HasIndex(pi => new { pi.PlaylistId, pi.OrderIndex });
+
+            entity.HasOne(pi => pi.Playlist)
+                .WithMany(p => p.Items)
+                .HasForeignKey(pi => pi.PlaylistId)
                 .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(ga => ga.User)
-                .WithMany(u => u.GroupAdmins)
-                .HasForeignKey(ga => ga.UserId)
+
+            entity.HasOne(pi => pi.Media)
+                .WithMany(m => m.PlaylistItems)
+                .HasForeignKey(pi => pi.MediaId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        // GroupMember
-        modelBuilder.Entity<GroupMember>(entity =>
+        // UserFollows (Profile to Profile Subscription)
+        modelBuilder.Entity<UserFollow>(entity =>
         {
-            entity.HasIndex(gm => new { gm.GroupId, gm.StudentId }).IsUnique();
-            entity.HasOne(gm => gm.Group)
-                .WithMany(g => g.Members)
-                .HasForeignKey(gm => gm.GroupId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(gm => gm.Student)
-                .WithMany(u => u.GroupMembers)
-                .HasForeignKey(gm => gm.StudentId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
+            entity.HasIndex(uf => new { uf.FollowerId, uf.FollowingId }).IsUnique();
 
-        // Assignment
-        modelBuilder.Entity<Assignment>(entity =>
-        {
-            entity.HasOne(a => a.Group)
-                .WithMany(g => g.Assignments)
-                .HasForeignKey(a => a.GroupId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(a => a.Creator)
-                .WithMany(u => u.CreatedAssignments)
-                .HasForeignKey(a => a.CreatorId)
-                .OnDelete(DeleteBehavior.Restrict);
-        });
-
-        // AssignmentItem
-        modelBuilder.Entity<AssignmentItem>(entity =>
-        {
-            entity.HasOne(ai => ai.Assignment)
-                .WithMany(a => a.Items)
-                .HasForeignKey(ai => ai.AssignmentId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(ai => ai.TargetUnit)
-                .WithMany(u => u.AssignmentItems)
-                .HasForeignKey(ai => ai.TargetUnitId)
-                .OnDelete(DeleteBehavior.SetNull);
-        });
-
-        // AssignmentItemSubmission
-        modelBuilder.Entity<AssignmentItemSubmission>(entity =>
-        {
-            entity.HasOne(s => s.Assignment)
-                .WithMany(a => a.Submissions)
-                .HasForeignKey(s => s.AssignmentId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(s => s.AssignmentItem)
-                .WithMany(i => i.Submissions)
-                .HasForeignKey(s => s.AssignmentItemId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(s => s.Student)
-                .WithMany(u => u.Submissions)
-                .HasForeignKey(s => s.StudentId)
-                .OnDelete(DeleteBehavior.Cascade);
-            entity.HasOne(s => s.ReviewedBy)
+            entity.HasOne(uf => uf.Follower)
                 .WithMany()
-                .HasForeignKey(s => s.ReviewedById)
-                .OnDelete(DeleteBehavior.SetNull);
-        });
-
-        // ItemSubmissionAttachment
-        modelBuilder.Entity<ItemSubmissionAttachment>(entity =>
-        {
-            entity.HasOne(a => a.ItemSubmission)
-                .WithMany(s => s.Attachments)
-                .HasForeignKey(a => a.ItemSubmissionId)
+                .HasForeignKey(uf => uf.FollowerId)
                 .OnDelete(DeleteBehavior.Cascade);
-        });
 
-        // Book hierarchy
-        modelBuilder.Entity<BookPart>(entity =>
-        {
-            entity.HasOne(p => p.Book)
-                .WithMany(b => b.Parts)
-                .HasForeignKey(p => p.BookId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<BookUnit>(entity =>
-        {
-            entity.HasOne(u => u.Part)
-                .WithMany(p => p.Units)
-                .HasForeignKey(u => u.PartId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<BookWord>(entity =>
-        {
-            entity.HasOne(w => w.Unit)
-                .WithMany(u => u.Words)
-                .HasForeignKey(w => w.UnitId)
-                .OnDelete(DeleteBehavior.Cascade);
-        });
-
-        modelBuilder.Entity<GroupMessageContext>(entity =>
-        {
-            entity.HasOne(g => g.Group)
+            entity.HasOne(uf => uf.Following)
                 .WithMany()
-                .HasForeignKey(g => g.GroupId)
+                .HasForeignKey(uf => uf.FollowingId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
 
-        modelBuilder.Entity<CustomVocabularyCollection>(entity =>
+        // Tags
+        modelBuilder.Entity<Tag>(entity =>
         {
-            entity.HasOne(c => c.Teacher)
-                .WithMany()
-                .HasForeignKey(c => c.TeacherId)
-                .OnDelete(DeleteBehavior.Cascade);
-
-            entity.HasOne(c => c.TargetGroup)
-                .WithMany()
-                .HasForeignKey(c => c.TargetGroupId)
-                .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(t => t.Slug).IsUnique();
+            entity.HasIndex(t => t.TrendingScore);
         });
 
-        modelBuilder.Entity<CustomVocabularyWord>(entity =>
+        // MediaTags
+        modelBuilder.Entity<MediaTag>(entity =>
         {
-            entity.HasOne(w => w.Collection)
-                .WithMany(c => c.Words)
-                .HasForeignKey(w => w.CollectionId)
+            entity.HasIndex(mt => new { mt.MediaId, mt.TagId }).IsUnique();
+
+            entity.HasOne(mt => mt.Media)
+                .WithMany(m => m.MediaTags)
+                .HasForeignKey(mt => mt.MediaId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(mt => mt.Tag)
+                .WithMany(t => t.MediaTags)
+                .HasForeignKey(mt => mt.TagId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // UserTagInterests
+        modelBuilder.Entity<UserTagInterest>(entity =>
+        {
+            entity.HasIndex(uti => new { uti.UserId, uti.TagId }).IsUnique();
+
+            entity.HasOne(uti => uti.User)
+                .WithMany(u => u.TagInterests)
+                .HasForeignKey(uti => uti.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(uti => uti.Tag)
+                .WithMany(t => t.UserInterests)
+                .HasForeignKey(uti => uti.TagId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // MediaDailyStats
+        modelBuilder.Entity<MediaDailyStat>(entity =>
+        {
+            entity.HasIndex(mds => new { mds.MediaId, mds.Date }).IsUnique();
+
+            entity.HasOne(mds => mds.Media)
+                .WithMany(m => m.DailyStats)
+                .HasForeignKey(mds => mds.MediaId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // EmbeddingJobs (Rate-limited Queue)
+        modelBuilder.Entity<EmbeddingJob>(entity =>
+        {
+            entity.HasIndex(ej => new { ej.Status, ej.Priority, ej.ScheduledAt });
+
+            entity.HasOne(ej => ej.Media)
+                .WithMany()
+                .HasForeignKey(ej => ej.MediaId)
+                .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        // SubtitleEmbeddingChunks (30-45s Semantic Subtitle Windows)
+        modelBuilder.Entity<SubtitleEmbeddingChunk>(entity =>
+        {
+            entity.HasIndex(sec => new { sec.MediaId, sec.ChunkIndex });
+
+            entity.HasOne(sec => sec.Media)
+                .WithMany(m => m.SubtitleChunks)
+                .HasForeignKey(sec => sec.MediaId)
                 .OnDelete(DeleteBehavior.Cascade);
         });
     }

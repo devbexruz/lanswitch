@@ -1,7 +1,9 @@
+using System;
+using System.Threading.Tasks;
 using Lanswitch.Application.Interfaces;
 using Lanswitch.Domain.Entities;
-using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 
 namespace Lanswitch.Api.Controllers;
 
@@ -39,17 +41,24 @@ public class UserController : ControllerBase
             return NotFound(new { message = "Foydalanuvchi topilmadi" });
         }
 
-        return Ok(new {
+        return Ok(new
+        {
             user.Id,
             user.FullName,
+            user.Username,
+            user.Bio,
             user.TelegramId,
             user.ProfileImage,
+            user.AvatarUrl,
             user.NativeLanguageId,
             user.Role,
             user.IsAdmin,
-            user.CreatedAt,
-            user.Balance,
-            user.HasReceivedInitialBonus
+            user.IsPremium,
+            user.PremiumPlanType,
+            user.PremiumExpiresAt,
+            user.SubscribersCount,
+            user.FollowingCount,
+            user.CreatedAt
         });
     }
 
@@ -69,17 +78,24 @@ public class UserController : ControllerBase
             return NotFound(new { message = "Foydalanuvchi topilmadi" });
         }
 
-        return Ok(new {
+        return Ok(new
+        {
             user.Id,
             user.FullName,
+            user.Username,
+            user.Bio,
             user.TelegramId,
             user.ProfileImage,
+            user.AvatarUrl,
             user.NativeLanguageId,
             user.Role,
             user.IsAdmin,
-            user.CreatedAt,
-            user.Balance,
-            user.HasReceivedInitialBonus
+            user.IsPremium,
+            user.PremiumPlanType,
+            user.PremiumExpiresAt,
+            user.SubscribersCount,
+            user.FollowingCount,
+            user.CreatedAt
         });
     }
 
@@ -98,69 +114,30 @@ public class UserController : ControllerBase
 
         if (!string.IsNullOrEmpty(req.FullName))
         {
-            user.FullName = req.FullName;
+            user.FullName = req.FullName.Trim();
         }
-        
+        if (req.Bio != null)
+        {
+            user.Bio = req.Bio.Trim();
+        }
+
         await _userService.UpdateUserAsync(user);
 
-        return Ok(new {
+        return Ok(new
+        {
             user.Id,
             user.FullName,
+            user.Username,
+            user.Bio,
             user.TelegramId,
             user.ProfileImage,
+            user.AvatarUrl,
             user.NativeLanguageId,
             user.Role,
-            user.IsAdmin
-        });
-    }
-
-    /// <summary>
-    /// Foydalanuvchining aktiv rolini (O'qituvchi / Talaba) database darajasida yangilash
-    /// </summary>
-    [HttpPost("role")]
-    [HttpPut("role")]
-    public async Task<IActionResult> UpdateRole([FromBody] UpdateRoleRequest req)
-    {
-        long targetUserId = 0;
-        var userIdString = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
-        if (!string.IsNullOrEmpty(userIdString) && long.TryParse(userIdString, out var uid))
-        {
-            targetUserId = uid;
-        }
-        else if (req.UserId.HasValue && req.UserId.Value > 0)
-        {
-            targetUserId = req.UserId.Value;
-        }
-
-        if (targetUserId == 0)
-        {
-            return Unauthorized(new { message = "Foydalanuvchi identifikatsiya qilinmadi" });
-        }
-
-        var normalizedRole = req.Role?.Trim();
-        if (string.Equals(normalizedRole, "Teacher", StringComparison.OrdinalIgnoreCase))
-            normalizedRole = "Teacher";
-        else
-            normalizedRole = "Student";
-
-        var updatedUser = await _userService.UpdateUserRoleAsync(targetUserId, normalizedRole);
-        if (updatedUser == null) return NotFound(new { message = "Foydalanuvchi topilmadi" });
-
-        return Ok(new {
-            message = "Foydalanuvchi roli muvaffaqiyatli yangilandi",
-            role = updatedUser.Role,
-            user = new {
-                updatedUser.Id,
-                updatedUser.FullName,
-                updatedUser.TelegramId,
-                updatedUser.ProfileImage,
-                updatedUser.NativeLanguageId,
-                updatedUser.Role,
-                updatedUser.IsAdmin,
-                updatedUser.CreatedAt,
-                updatedUser.Balance,
-                updatedUser.HasReceivedInitialBonus
-            }
+            user.IsAdmin,
+            user.IsPremium,
+            user.SubscribersCount,
+            user.FollowingCount
         });
     }
 }
@@ -168,10 +145,5 @@ public class UserController : ControllerBase
 public class UpdateProfileRequest
 {
     public string? FullName { get; set; }
-}
-
-public class UpdateRoleRequest
-{
-    public string Role { get; set; } = "Student";
-    public long? UserId { get; set; }
+    public string? Bio { get; set; }
 }

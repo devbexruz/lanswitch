@@ -1,3 +1,5 @@
+'use client';
+
 import React, { createContext, useContext, useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -34,7 +36,7 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   });
 
   const [activeLearningLanguages, setActiveLearningLanguages] = useState<Language[]>(['en', 'ru']);
-  const nativeLanguage: NativeLanguage = 'uz'; // Fixed
+  const nativeLanguage: NativeLanguage = 'uz';
 
   const setLearningLanguage = (lang: Language) => {
     setLearningLanguageState(lang);
@@ -51,7 +53,6 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
 
   const toggleLearningLanguage = (lang: Language) => {
     setActiveLearningLanguages(prev => {
-      // Don't allow removing the last language
       if (prev.includes(lang) && prev.length === 1) {
         return prev;
       }
@@ -59,7 +60,6 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
       let newActive: Language[];
       if (prev.includes(lang)) {
         newActive = prev.filter(l => l !== lang);
-        // If we removed the currently selected language, switch to the first available
         if (learningLanguage === lang && newActive.length > 0) {
           setLearningLanguage(newActive[0]);
         }

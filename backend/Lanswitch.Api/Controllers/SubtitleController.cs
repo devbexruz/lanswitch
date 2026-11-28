@@ -1,13 +1,13 @@
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using Lanswitch.Api.Attributes;
+using Lanswitch.Application.Interfaces;
 using Lanswitch.Domain.Entities;
 using Lanswitch.Domain.Interfaces;
-using Microsoft.AspNetCore.Mvc;
-using System.Threading.Tasks;
-using System.Linq;
-using System.Collections.Generic;
-using Microsoft.EntityFrameworkCore;
 using Lanswitch.Infrastructure.Data;
-using Lanswitch.Application.Interfaces;
-using Lanswitch.Api.Attributes;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Lanswitch.Api.Controllers;
 
@@ -19,56 +19,58 @@ public class SubtitleController : ControllerBase
     private readonly AppDbContext _context;
     private readonly IGeminiAiService _geminiService;
     private readonly ISubtitleParserService _subtitleParser;
+    private readonly IPopularityScoringService _popularityService;
 
     public SubtitleController(
         IGenericRepository<Subtitle> subtitleRepository,
         AppDbContext context,
         IGeminiAiService geminiService,
-        ISubtitleParserService subtitleParser)
+        ISubtitleParserService subtitleParser,
+        IPopularityScoringService popularityService)
     {
         _subtitleRepository = subtitleRepository;
         _context = context;
         _geminiService = geminiService;
         _subtitleParser = subtitleParser;
+        _popularityService = popularityService;
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetSubtitles([FromQuery] long? mediaId, [FromQuery] long? episodeId)
+    public async Task<IActionResult> GetSubtitles([FromQuery] long? mediaId)
     {
         IQueryable<Subtitle> query = _context.Subtitles
+            .AsNoTracking()
             .Include(s => s.Gaps)
             .Include(s => s.SubtitleWords)
                 .ThenInclude(sw => sw.Word)
                     .ThenInclude(w => w!.Translates);
-        
-        if (episodeId.HasValue)
+
+        if (mediaId.HasValue)
         {
-            query = query.Where(s => s.EpisodeId == episodeId.Value);
-        }
-        else if (mediaId.HasValue)
-        {
-            query = query.Where(s => s.MediaId == mediaId.Value && s.EpisodeId == null);
+            query = query.Where(s => s.MediaId == mediaId.Value);
         }
 
         var result = await query.OrderBy(s => s.Index).ToListAsync();
-        
-        // Prepare projection to avoid circular references if any (handled by IgnoreCycles but let's be safe)
-        var projectedResult = result.Select(s => new {
+
+        var projectedResult = result.Select(s => new
+        {
             s.Id,
             s.MediaId,
-            s.EpisodeId,
             s.Index,
             s.StartTime,
             s.EndTime,
             s.Text,
             s.CreatedAt,
-            Gaps = s.Gaps.Select(g => new {
+            Gaps = s.Gaps.Select(g => new
+            {
                 g.Id,
                 g.Text,
                 g.Index,
-                g.AiAnalysis
+                g.AiAnalysis,
+                g.AiGrammarContextIds
             }),
-            Words = s.SubtitleWords.Select(sw => new {
+            Words = s.SubtitleWords.Select(sw => new
+            {
                 sw.Word?.Id,
                 sw.Word?.Text,
                 sw.Word?.LanguageId,
@@ -89,25 +91,30 @@ public class SubtitleController : ControllerBase
 
         if (subtitle == null) return NotFound("Subtitle not found");
 
-        // If already analyzed, just return it
+        await _popularityService.RecordWordLookupAsync(subtitle.MediaId);
+
+        // If already analyzed in cache, return immediately
         if (subtitle.Gaps.Any())
         {
-            return Ok(new {
+            return Ok(new
+            {
                 subtitle.Id,
                 subtitle.MediaId,
-                subtitle.EpisodeId,
                 subtitle.Index,
                 subtitle.StartTime,
                 subtitle.EndTime,
                 subtitle.Text,
                 subtitle.CreatedAt,
-                Gaps = subtitle.Gaps.Select(g => new {
+                Gaps = subtitle.Gaps.Select(g => new
+                {
                     g.Id,
                     g.Text,
                     g.Index,
-                    g.AiAnalysis
+                    g.AiAnalysis,
+                    g.AiGrammarContextIds
                 }),
-                Words = subtitle.SubtitleWords.Select(sw => new {
+                Words = subtitle.SubtitleWords.Select(sw => new
+                {
                     sw.Word?.Id,
                     sw.Word?.Text,
                     sw.Word?.LanguageId,
@@ -116,22 +123,16 @@ public class SubtitleController : ControllerBase
             });
         }
 
-        // Pass structured JSON array so Gemini knows the subtitle ID and sentence context
-        var singleSubJson = System.Text.Json.JsonSerializer.Serialize(new[] {
+        var singleSubJson = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
             new { id = subtitle.Id, text = subtitle.Text }
         });
 
-        // Determine target language from media or episode
         string langTitle = "Ingliz";
         if (subtitle.MediaId > 0)
         {
             var media = await _context.Medias.Include(m => m.Language).FirstOrDefaultAsync(m => m.Id == subtitle.MediaId);
             langTitle = media?.Language?.Title ?? "Ingliz";
-        }
-        else if (subtitle.EpisodeId.HasValue && subtitle.EpisodeId.Value > 0)
-        {
-            var ep = await _context.Episodes.Include(e => e.Media).ThenInclude(m => m!.Language).FirstOrDefaultAsync(e => e.Id == subtitle.EpisodeId.Value);
-            langTitle = ep?.Media?.Language?.Title ?? "Ingliz";
         }
 
         var analysis = await _geminiService.AnalyzeGrammarAsync(singleSubJson, langTitle);
@@ -141,8 +142,8 @@ public class SubtitleController : ControllerBase
             int sentenceIndex = 0;
             foreach (var sentence in analysis)
             {
-                var sentenceText = !string.IsNullOrWhiteSpace(sentence.SentenceText) 
-                    ? sentence.SentenceText 
+                var sentenceText = !string.IsNullOrWhiteSpace(sentence.SentenceText)
+                    ? sentence.SentenceText
                     : subtitle.Text;
 
                 var gap = new Gap
@@ -160,36 +161,36 @@ public class SubtitleController : ControllerBase
             await _context.SaveChangesAsync();
         }
 
-        // Fetch again to get updated relationships
         var updatedSubtitle = await _context.Subtitles
             .Include(s => s.Gaps)
             .Include(s => s.SubtitleWords).ThenInclude(sw => sw!.Word).ThenInclude(w => w!.Translates)
             .FirstOrDefaultAsync(s => s.Id == id);
 
-        var projectedResult = new {
+        return Ok(new
+        {
             updatedSubtitle!.Id,
             updatedSubtitle.MediaId,
-            updatedSubtitle.EpisodeId,
             updatedSubtitle.Index,
             updatedSubtitle.StartTime,
             updatedSubtitle.EndTime,
             updatedSubtitle.Text,
             updatedSubtitle.CreatedAt,
-            Gaps = updatedSubtitle.Gaps.Select(g => new {
+            Gaps = updatedSubtitle.Gaps.Select(g => new
+            {
                 g.Id,
                 g.Text,
                 g.Index,
-                g.AiAnalysis
+                g.AiAnalysis,
+                g.AiGrammarContextIds
             }),
-            Words = updatedSubtitle.SubtitleWords.Select(sw => new {
+            Words = updatedSubtitle.SubtitleWords.Select(sw => new
+            {
                 sw.Word?.Id,
                 sw.Word?.Text,
                 sw.Word?.LanguageId,
                 Translation = sw.Word?.Translates.FirstOrDefault()?.TranslateText
             })
-        };
-
-        return Ok(projectedResult);
+        });
     }
 
     [HttpPost]
@@ -197,7 +198,7 @@ public class SubtitleController : ControllerBase
     public async Task<IActionResult> AddSubtitle([FromBody] Subtitle subtitle)
     {
         if (subtitle == null) return BadRequest("Subtitle cannot be null");
-        
+
         await _subtitleRepository.AddAsync(subtitle);
         return Ok(subtitle);
     }
@@ -212,7 +213,7 @@ public class SubtitleController : ControllerBase
         return Ok("Subtitle deleted successfully");
     }
 
-    public record UploadSubtitleTextRequest(long? MediaId, long? EpisodeId, string Content, bool ReplaceExisting = true);
+    public record UploadSubtitleTextRequest(long? MediaId, string Content, bool ReplaceExisting = true);
 
     [HttpPost("upload-text")]
     public async Task<IActionResult> UploadSubtitleText([FromBody] UploadSubtitleTextRequest request)
@@ -220,26 +221,32 @@ public class SubtitleController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.Content))
             return BadRequest("Subtitr matni bo'sh bo'lishi mumkin emas");
 
-        var parsed = _subtitleParser.ParseSubtitles(request.Content, request.MediaId, request.EpisodeId);
+        var parsed = _subtitleParser.ParseSubtitles(request.Content, request.MediaId);
         if (parsed.Count == 0)
             return BadRequest("Subtitrlar formatini aniqlab bo'lmadi (.srt yoki .vtt tekshiring)");
 
-        if (request.ReplaceExisting)
+        if (request.ReplaceExisting && request.MediaId.HasValue)
         {
-            var old = _context.Subtitles.Where(s => 
-                (request.EpisodeId.HasValue && s.EpisodeId == request.EpisodeId.Value) ||
-                (!request.EpisodeId.HasValue && request.MediaId.HasValue && s.MediaId == request.MediaId.Value && s.EpisodeId == null));
+            var old = _context.Subtitles.Where(s => s.MediaId == request.MediaId.Value);
             _context.Subtitles.RemoveRange(old);
         }
 
         _context.Subtitles.AddRange(parsed);
         await _context.SaveChangesAsync();
 
-        return Ok(new { count = parsed.Count, message = $"{parsed.Count} ta subtitr muvaffaqiyatli saqlandi!" });
+        if (request.MediaId.HasValue && request.MediaId.Value > 0)
+        {
+            await _popularityService.EnqueueMediaEmbeddingJobsAsync(request.MediaId.Value, includeSubtitles: true);
+        }
+
+        return Ok(new { count = parsed.Count, message = $"{parsed.Count} ta subtitr muvaffaqiyatli saqlandi va vektor navbatiga qo'shildi!" });
     }
 
     [HttpPost("upload-file")]
-    public async Task<IActionResult> UploadSubtitleFile([FromForm] Microsoft.AspNetCore.Http.IFormFile file, [FromForm] long? mediaId, [FromForm] long? episodeId, [FromForm] bool replaceExisting = true)
+    public async Task<IActionResult> UploadSubtitleFile(
+        [FromForm] Microsoft.AspNetCore.Http.IFormFile file,
+        [FromForm] long? mediaId,
+        [FromForm] bool replaceExisting = true)
     {
         if (file == null || file.Length == 0)
             return BadRequest("Fayl tanlanmagan");
@@ -247,21 +254,24 @@ public class SubtitleController : ControllerBase
         using var reader = new System.IO.StreamReader(file.OpenReadStream());
         var content = await reader.ReadToEndAsync();
 
-        var parsed = _subtitleParser.ParseSubtitles(content, mediaId, episodeId);
+        var parsed = _subtitleParser.ParseSubtitles(content, mediaId);
         if (parsed.Count == 0)
             return BadRequest("Subtitrlar formatini aniqlab bo'lmadi (.srt yoki .vtt tekshiring)");
 
-        if (replaceExisting)
+        if (replaceExisting && mediaId.HasValue)
         {
-            var old = _context.Subtitles.Where(s => 
-                (episodeId.HasValue && s.EpisodeId == episodeId.Value) ||
-                (!episodeId.HasValue && mediaId.HasValue && s.MediaId == mediaId.Value && s.EpisodeId == null));
+            var old = _context.Subtitles.Where(s => s.MediaId == mediaId.Value);
             _context.Subtitles.RemoveRange(old);
         }
 
         _context.Subtitles.AddRange(parsed);
         await _context.SaveChangesAsync();
 
-        return Ok(new { count = parsed.Count, message = $"{parsed.Count} ta subtitr muvaffaqiyatli yuklandi!" });
+        if (mediaId.HasValue && mediaId.Value > 0)
+        {
+            await _popularityService.EnqueueMediaEmbeddingJobsAsync(mediaId.Value, includeSubtitles: true);
+        }
+
+        return Ok(new { count = parsed.Count, message = $"{parsed.Count} ta subtitr muvaffaqiyatli yuklandi va vektor navbatiga qo'shildi!" });
     }
 }

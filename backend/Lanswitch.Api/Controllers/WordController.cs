@@ -1,3 +1,5 @@
+using System.Linq;
+using System.Threading.Tasks;
 using Lanswitch.Application.Interfaces;
 using Lanswitch.Domain.Entities;
 using Lanswitch.Domain.Interfaces;
@@ -12,31 +14,41 @@ public class WordController : ControllerBase
     private readonly IGenericRepository<Word> _wordRepo;
     private readonly IGenericRepository<WordTranslate> _wordTranslateRepo;
     private readonly IGeminiAiService _geminiService;
+    private readonly IPopularityScoringService _popularityService;
 
     public WordController(
         IGenericRepository<Word> wordRepo,
         IGenericRepository<WordTranslate> wordTranslateRepo,
-        IGeminiAiService geminiService)
+        IGeminiAiService geminiService,
+        IPopularityScoringService popularityService)
     {
         _wordRepo = wordRepo;
         _wordTranslateRepo = wordTranslateRepo;
         _geminiService = geminiService;
+        _popularityService = popularityService;
     }
 
     [HttpGet("translate")]
-    public async Task<IActionResult> TranslateWord([FromQuery] string text, [FromQuery] long? languageId = null)
+    public async Task<IActionResult> TranslateWord(
+        [FromQuery] string text,
+        [FromQuery] long? languageId = null,
+        [FromQuery] long? mediaId = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return BadRequest(new { message = "So'z kiritilmagan" });
-        
+
+        if (mediaId.HasValue && mediaId.Value > 0)
+        {
+            await _popularityService.RecordWordLookupAsync(mediaId.Value);
+        }
+
         var wordText = text.Trim().ToLower();
         bool isCyrillic = System.Text.RegularExpressions.Regex.IsMatch(wordText, @"\p{IsCyrillic}");
         long resolvedLanguageId = languageId ?? (isCyrillic ? 3 : 2);
         string sourceLang = resolvedLanguageId == 3 ? "ru" : "en";
 
-        // 1. Bazadan qidirish
         var allWords = await _wordRepo.GetAllAsync();
         var existingWord = allWords.FirstOrDefault(w => w.Text.ToLower() == wordText && (languageId == null || w.LanguageId == resolvedLanguageId));
-        
+
         if (existingWord != null)
         {
             var allTranslates = await _wordTranslateRepo.GetAllAsync();
@@ -47,11 +59,9 @@ public class WordController : ControllerBase
             }
         }
 
-        // 2. Agar bazada yo'q bo'lsa yoki tarjimasi bo'lmasa, AI dan so'rash
         var aiTranslation = await _geminiService.TranslateWordAsync(wordText, sourceLang);
 
-        // 3. Bazaga saqlash
-        long wordId = 0;
+        long wordId;
         if (existingWord == null)
         {
             var newWord = new Word { Text = wordText, LanguageId = resolvedLanguageId };
@@ -63,7 +73,7 @@ public class WordController : ControllerBase
             wordId = existingWord.Id;
         }
 
-        var newTranslate = new WordTranslate { WordId = wordId, LanguageId = 1 /* Uzbek */, TranslateText = aiTranslation };
+        var newTranslate = new WordTranslate { WordId = wordId, LanguageId = 1, TranslateText = aiTranslation };
         await _wordTranslateRepo.AddAsync(newTranslate);
 
         return Ok(new { word = wordText, translation = aiTranslation });

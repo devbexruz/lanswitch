@@ -1,3 +1,8 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Security.Claims;
+using System.Threading.Tasks;
 using Lanswitch.Application.Interfaces;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -10,11 +15,24 @@ public class UploadController : ControllerBase
 {
     private readonly ICloudStorageService _cloudStorageService;
     private readonly IMTProtoClient _mtProtoClient;
+    private readonly IUploadQuotaService _quotaService;
 
-    public UploadController(ICloudStorageService cloudStorageService, IMTProtoClient mtProtoClient)
+    public UploadController(
+        ICloudStorageService cloudStorageService,
+        IMTProtoClient mtProtoClient,
+        IUploadQuotaService quotaService)
     {
         _cloudStorageService = cloudStorageService;
         _mtProtoClient = mtProtoClient;
+        _quotaService = quotaService;
+    }
+
+    private long? GetCurrentUserId()
+    {
+        var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? User.FindFirst("sub")?.Value;
+        if (long.TryParse(claim, out var id)) return id;
+        if (Request.Headers.TryGetValue("X-User-Id", out var hVal) && long.TryParse(hVal, out var hId)) return hId;
+        return null;
     }
 
     [HttpPost("image")]
@@ -35,7 +53,7 @@ public class UploadController : ControllerBase
 
         using var memoryStream = new MemoryStream();
         await file.CopyToAsync(memoryStream);
-        memoryStream.Position = 0; // Important: reset position before upload
+        memoryStream.Position = 0;
 
         var url = await _cloudStorageService.UploadImageAsync(fileName, memoryStream, file.ContentType);
 
@@ -43,8 +61,9 @@ public class UploadController : ControllerBase
     }
 
     [HttpPost("video")]
-    [RequestSizeLimit(150_000_000)] // 150MB limit for video trailers
-    public async Task<IActionResult> UploadVideo(IFormFile file)
+    [RequestSizeLimit(1_100_000_000)] // Up to 1GB for Creator Premium (Free is capped at 500MB by UploadQuotaService)
+    [RequestFormLimits(MultipartBodyLengthLimit = 1_100_000_000)]
+    public async Task<IActionResult> UploadVideo(IFormFile file, [FromQuery] int? durationSeconds = null)
     {
         if (file == null || file.Length == 0)
         {
@@ -58,12 +77,27 @@ public class UploadController : ControllerBase
             return BadRequest("Faqat MP4, MOV, MKV, WEBM video formatlari qabul qilinadi.");
         }
 
+        var userId = GetCurrentUserId();
+        if (userId.HasValue && userId.Value > 0)
+        {
+            var validation = await _quotaService.ValidateVideoUploadAsync(userId.Value, file.Length, durationSeconds);
+            if (!validation.IsAllowed)
+            {
+                return StatusCode(429, new
+                {
+                    code = validation.ErrorCode,
+                    message = validation.ErrorMessage,
+                    quota = validation.QuotaStatus
+                });
+            }
+        }
+
         var fileName = $"{Guid.NewGuid()}{ext}";
 
         using var stream = file.OpenReadStream();
         var videoUrl = await _cloudStorageService.UploadVideoAsync(fileName, stream);
 
-        return Ok(new { url = videoUrl });
+        return Ok(new { url = videoUrl, fileSizeBytes = file.Length });
     }
 
     [HttpPost("process-telegram-video")]
@@ -87,7 +121,7 @@ public class UploadController : ControllerBase
                 }
 
                 var fileName = $"{Guid.NewGuid()}.mp4";
-                
+
                 using (var readStream = new FileStream(tempFilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
                     var videoUrl = await _cloudStorageService.UploadVideoAsync(fileName, readStream);

@@ -8,6 +8,11 @@ export function isTelegramWebApp(): boolean {
   return Boolean(initData && typeof initData === 'string' && initData.length > 0);
 }
 
+export function getTelegramWebApp() {
+  if (typeof window === 'undefined') return null;
+  return (window as any).Telegram?.WebApp || null;
+}
+
 /**
  * Telegram Desktop / Web muhitida ochilganligini aniqlash
  * Telegram platformalari: 'tdesktop' (Desktop app), 'macos' (macOS native), 'web' / 'weba' / 'webk' (Telegram Web)

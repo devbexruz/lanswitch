@@ -1,7 +1,52 @@
 {
-  "files": [],
-  "references": [
-    { "path": "./tsconfig.app.json" },
-    { "path": "./tsconfig.node.json" }
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": [
+      "dom",
+      "dom.iterable",
+      "esnext"
+    ],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": false,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": [
+        "./src/*"
+      ]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "src/legacy_pages",
+    "src/main.tsx",
+    "src/App.tsx",
+    "src/features/player/components/CommentsSection.tsx",
+    "src/features/player/components/VideoPlayer.tsx",
+    "src/components/MoviesSection.tsx",
+    "src/components/ProfileDropdown.tsx",
+    "src/components/ProtectedRoute.tsx",
+    "src/components/SubscriptionPlansModal.tsx",
+    "src/components/BottomNav.tsx",
+    "src/layouts"
   ]
 }

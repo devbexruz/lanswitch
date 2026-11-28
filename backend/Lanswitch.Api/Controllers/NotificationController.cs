@@ -173,17 +173,8 @@ public class NotificationController : ControllerBase
         var now = DateTime.UtcNow;
         var totalUsers = await _context.Users.CountAsync();
         var telegramUsers = await _context.Users.CountAsync(u => !string.IsNullOrEmpty(u.TelegramId));
-        var students = await _context.Users.CountAsync(u => u.Role == "Student" && !string.IsNullOrEmpty(u.TelegramId));
-        var teachers = await _context.Users.CountAsync(u => u.Role == "Teacher" && !string.IsNullOrEmpty(u.TelegramId));
-
-        var premiumUserIds = await _context.UserSubscriptions
-            .Where(s => (s.Status == "Active" || s.IsActive) && s.EndDate > now)
-            .Select(s => s.UserId)
-            .Distinct()
-            .ToListAsync();
-
         var premiumTelegramUsers = await _context.Users
-            .CountAsync(u => premiumUserIds.Contains(u.Id) && !string.IsNullOrEmpty(u.TelegramId));
+            .CountAsync(u => u.IsPremium && (!u.PremiumExpiresAt.HasValue || u.PremiumExpiresAt > now) && !string.IsNullOrEmpty(u.TelegramId));
 
         var freeTelegramUsers = Math.Max(0, telegramUsers - premiumTelegramUsers);
 
@@ -191,8 +182,8 @@ public class NotificationController : ControllerBase
         {
             totalUsers,
             telegramUsers,
-            students,
-            teachers,
+            students = freeTelegramUsers,
+            teachers = 0,
             premiumUsers = premiumTelegramUsers,
             freeUsers = freeTelegramUsers
         });
@@ -219,9 +210,7 @@ public class NotificationController : ControllerBase
             return BadRequest(new { message = "Xabar matni bo'sh bo'lishi mumkin emas!" });
         }
 
-        bool isSubscribed = await _context.UserSubscriptions
-            .AnyAsync(s => s.UserId == userId && (s.Status == "Active" || s.IsActive) && s.EndDate > DateTime.UtcNow);
-
+        bool isSubscribed = admin.IsPremium;
         var keyboard = BuildKeyboardForUser(req.Buttons, req.MediaId, isSubscribed);
 
         try
@@ -261,27 +250,11 @@ public class NotificationController : ControllerBase
 
         switch (req.Target?.ToLowerInvariant())
         {
-            case "students":
-                query = query.Where(u => u.Role == "Student");
-                break;
-            case "teachers":
-                query = query.Where(u => u.Role == "Teacher");
-                break;
             case "premium":
-                var activePremiumIds = await _context.UserSubscriptions
-                    .Where(s => (s.Status == "Active" || s.IsActive) && s.EndDate > now)
-                    .Select(s => s.UserId)
-                    .Distinct()
-                    .ToListAsync();
-                query = query.Where(u => activePremiumIds.Contains(u.Id));
+                query = query.Where(u => u.IsPremium && (!u.PremiumExpiresAt.HasValue || u.PremiumExpiresAt > now));
                 break;
             case "free":
-                var activeSubUserIds = await _context.UserSubscriptions
-                    .Where(s => (s.Status == "Active" || s.IsActive) && s.EndDate > now)
-                    .Select(s => s.UserId)
-                    .Distinct()
-                    .ToListAsync();
-                query = query.Where(u => !activeSubUserIds.Contains(u.Id));
+                query = query.Where(u => !u.IsPremium || (u.PremiumExpiresAt.HasValue && u.PremiumExpiresAt <= now));
                 break;
             case "custom":
                 if (req.CustomUserIds != null && req.CustomUserIds.Any())
@@ -291,12 +264,11 @@ public class NotificationController : ControllerBase
                 break;
             case "all":
             default:
-                // All users with telegram ID
                 break;
         }
 
         var targetUsers = await query
-            .Select(u => new { u.Id, u.TelegramId, u.FullName })
+            .Select(u => new { u.Id, u.TelegramId, u.FullName, u.IsPremium })
             .ToListAsync();
 
         if (!targetUsers.Any())
@@ -304,12 +276,7 @@ public class NotificationController : ControllerBase
             return BadRequest(new { message = "Belgilangan auditoriyada foydalanuvchilar topilmadi!" });
         }
 
-        var allActivePremiumIds = await _context.UserSubscriptions
-            .Where(s => (s.Status == "Active" || s.IsActive) && s.EndDate > now)
-            .Select(s => s.UserId)
-            .Distinct()
-            .ToListAsync();
-        var premiumSet = new HashSet<long>(allActivePremiumIds);
+        var premiumSet = new HashSet<long>(targetUsers.Where(u => u.IsPremium).Select(u => u.Id));
 
         // Pre-validate HTML format by sending to bot itself or checking parsing
         int sentCount = 0;

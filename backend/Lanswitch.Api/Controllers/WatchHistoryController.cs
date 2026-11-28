@@ -1,10 +1,11 @@
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Lanswitch.Application.Interfaces;
 using Lanswitch.Domain.Entities;
 using Lanswitch.Infrastructure.Data;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
-using System;
-using System.Linq;
-using System.Threading.Tasks;
 
 namespace Lanswitch.Api.Controllers;
 
@@ -13,10 +14,12 @@ namespace Lanswitch.Api.Controllers;
 public class WatchHistoryController : ControllerBase
 {
     private readonly AppDbContext _context;
+    private readonly IPopularityScoringService _popularityService;
 
-    public WatchHistoryController(AppDbContext context)
+    public WatchHistoryController(AppDbContext context, IPopularityScoringService popularityService)
     {
         _context = context;
+        _popularityService = popularityService;
     }
 
     [HttpPost("heartbeat")]
@@ -29,50 +32,43 @@ public class WatchHistoryController : ControllerBase
             userId = parsedId;
         }
 
+        var media = await _context.Medias.AsNoTracking().FirstOrDefaultAsync(m => m.Id == request.MediaId);
+        int totalDurationSec = media != null
+            ? (media.DurationSeconds > 0 ? media.DurationSeconds : (media.DurationalMinutes ?? 10) * 60)
+            : 600;
+        double retentionRatio = totalDurationSec > 0
+            ? Math.Clamp((double)request.CurrentTimeSeconds / totalDurationSec, 0.0, 1.0)
+            : 0.25;
+
         if (userId <= 0)
         {
-            // Unauthenticated guest user, don't save watch history
+            // Guest user watch time still contributes to video popularity
+            await _popularityService.RecordWatchActivityAsync(request.MediaId, null, watchedSecondsDelta: 10, retentionRatio, isNewView: false);
             return Ok();
         }
 
-        // Check if there is already a record for this user and this exact media + episode
         var history = await _context.WatchHistories
-            .FirstOrDefaultAsync(w => w.UserId == userId && w.MediaId == request.MediaId && w.EpisodeId == request.EpisodeId);
+            .FirstOrDefaultAsync(w => w.UserId == userId && w.MediaId == request.MediaId);
 
+        int deltaSec = 10;
         if (history == null)
         {
-            // Also check if the user had a previous record for this same media (e.g. earlier episode or film)
-            var existingMediaRecord = await _context.WatchHistories
-                .FirstOrDefaultAsync(w => w.UserId == userId && w.MediaId == request.MediaId);
-
-            if (existingMediaRecord != null)
+            history = new WatchHistory
             {
-                // Update the existing record so there's always 1 active entry representing the latest position of this media
-                existingMediaRecord.EpisodeId = request.EpisodeId;
-                existingMediaRecord.CurrentTimeSeconds = request.CurrentTimeSeconds;
-                existingMediaRecord.IsCompleted = request.IsCompleted;
-                existingMediaRecord.LastWatchedAt = DateTime.UtcNow;
-                history = existingMediaRecord;
-            }
-            else
-            {
-                history = new WatchHistory
-                {
-                    UserId = userId,
-                    MediaId = request.MediaId,
-                    EpisodeId = request.EpisodeId,
-                    CurrentTimeSeconds = request.CurrentTimeSeconds,
-                    IsCompleted = request.IsCompleted,
-                    LastWatchedAt = DateTime.UtcNow
-                };
-                _context.WatchHistories.Add(history);
-            }
+                UserId = userId,
+                MediaId = request.MediaId,
+                CurrentTimeSeconds = request.CurrentTimeSeconds,
+                IsCompleted = request.IsCompleted || retentionRatio >= 0.9,
+                LastWatchedAt = DateTime.UtcNow
+            };
+            _context.WatchHistories.Add(history);
         }
         else
         {
+            deltaSec = Math.Clamp(request.CurrentTimeSeconds - history.CurrentTimeSeconds, 5, 60);
             history.CurrentTimeSeconds = request.CurrentTimeSeconds;
             history.LastWatchedAt = DateTime.UtcNow;
-            if (request.IsCompleted)
+            if (request.IsCompleted || retentionRatio >= 0.9)
             {
                 history.IsCompleted = true;
             }
@@ -84,12 +80,13 @@ public class WatchHistoryController : ControllerBase
 
         await _context.SaveChangesAsync();
 
-        // TALAB: Har safar 10 tadan buyog'ini yaratishdayoq bazadan o'chirib yuborish
-        // Keep strictly only the 10 most recent watch history records per user
+        await _popularityService.RecordWatchActivityAsync(request.MediaId, userId, deltaSec, retentionRatio, isNewView: false);
+
+        // Keep the 15 most recent watch history records per user
         var excessHistories = await _context.WatchHistories
             .Where(w => w.UserId == userId)
             .OrderByDescending(w => w.LastWatchedAt)
-            .Skip(10)
+            .Skip(15)
             .ToListAsync();
 
         if (excessHistories.Any())
@@ -128,40 +125,41 @@ public class WatchHistoryController : ControllerBase
     private async Task<IActionResult> FetchContinueWatching(long userId)
     {
         var histories = await _context.WatchHistories
+            .AsNoTracking()
             .Include(w => w.Media)
-            .Include(w => w.Episode)
             .Where(w => w.UserId == userId && !w.IsCompleted)
             .OrderByDescending(w => w.LastWatchedAt)
             .Take(10)
             .ToListAsync();
 
-        var result = histories.Select(h => {
-            int duration = (h.Episode?.DurationalMinutes ?? h.Media?.DurationalMinutes ?? 0) * 60;
+        var result = histories.Select(h =>
+        {
+            int duration = h.Media != null
+                ? (h.Media.DurationSeconds > 0 ? h.Media.DurationSeconds : (h.Media.DurationalMinutes ?? 0) * 60)
+                : 0;
             int progress = duration > 0 ? (int)Math.Min(100, Math.Max(0, (h.CurrentTimeSeconds * 100.0) / duration)) : 0;
-            return new {
+            return new
+            {
                 h.Id,
                 h.MediaId,
-                h.EpisodeId,
                 h.CurrentTimeSeconds,
                 h.IsCompleted,
                 h.LastWatchedAt,
                 DurationSeconds = duration,
                 ProgressPercentage = progress,
-                Media = h.Media == null ? null : new {
+                Media = h.Media == null ? null : new
+                {
                     h.Media.Id,
                     h.Media.Title,
+                    h.Media.SourceType,
+                    h.Media.YouTubeVideoId,
+                    h.Media.YouTubeChannelName,
                     h.Media.ThumbnailUrl,
                     h.Media.IsFilm,
                     h.Media.DurationalMinutes,
+                    h.Media.DurationSeconds,
                     h.Media.Level,
                     h.Media.LanguageId
-                },
-                Episode = h.Episode == null ? null : new {
-                    h.Episode.Id,
-                    h.Episode.Title,
-                    h.Episode.EpisodeNumber,
-                    h.Episode.DurationalMinutes,
-                    h.Episode.ThumbnailUrl
                 }
             };
         });
@@ -208,7 +206,6 @@ public class HeartbeatRequest
 {
     public long UserId { get; set; }
     public long MediaId { get; set; }
-    public long? EpisodeId { get; set; }
     public int CurrentTimeSeconds { get; set; }
     public bool IsCompleted { get; set; }
 }

@@ -75,6 +75,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddLanswitchServices(builder.Configuration);
+builder.Services.AddHostedService<Lanswitch.Api.Services.EmbeddingQueueWorker>();
 
 // Controllerlarni qo'shish va JSON tsikllarini oldini olish (Reference Cycles)
 builder.Services.AddControllers().AddJsonOptions(options =>

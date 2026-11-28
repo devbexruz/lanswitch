@@ -6,6 +6,8 @@ publish_release/
 dist/
 dist-ssr/
 node_modules/
+.next/
+web/.next/
 
 # Configuration & Secrets (Tokens, Passwords, Keys)
 **/appsettings.json

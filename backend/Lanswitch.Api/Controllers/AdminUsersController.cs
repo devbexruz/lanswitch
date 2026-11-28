@@ -13,15 +13,11 @@ using Telegram.Bot.Types.Enums;
 
 namespace Lanswitch.Api.Controllers;
 
-/// <summary>
-/// Admin panel: foydalanuvchilarni bloklash, blokdan chiqarish va butunlay o'chirish.
-/// </summary>
 [ApiController]
 [Authorize]
 [Route("api/admin/users")]
 public class AdminUsersController : ControllerBase
 {
-    /// <summary>O'chirishni tasdiqlash uchun admin aynan shu so'zni yozishi shart.</summary>
     public const string DeleteConfirmWord = "O'CHIRISH";
 
     private readonly AppDbContext _context;
@@ -74,13 +70,18 @@ public class AdminUsersController : ControllerBase
                 u.TelegramId,
                 u.Role,
                 u.IsAdmin,
-                u.Balance,
+                u.IsPremium,
+                u.PremiumPlanType,
+                u.PremiumExpiresAt,
+                u.SubscribersCount,
+                u.FollowingCount,
                 u.CreatedAt,
                 u.IsBlocked,
                 u.BlockReason,
                 u.BlockedAt,
                 u.BlockedBy,
-                OwnedGroupsCount = u.OwnedGroups.Count()
+                UploadedMediasCount = u.UploadedMedias.Count(),
+                PlaylistsCount = u.CreatedPlaylists.Count()
             })
             .ToListAsync();
 
@@ -162,10 +163,6 @@ public class AdminUsersController : ControllerBase
         return Ok(new { message = "Foydalanuvchi blokdan chiqarildi.", user.Id, user.IsBlocked });
     }
 
-    /// <summary>
-    /// Foydalanuvchini va unga tegishli BARCHA ma'lumotlarni qaytarib bo'lmaydigan tarzda o'chiradi.
-    /// Ustoz bo'lsa — uning guruhlari, vazifalari va lug'at to'plamlari ham o'chadi.
-    /// </summary>
     [HttpDelete("{id:long}")]
     public async Task<IActionResult> Delete(long id, [FromBody] DeleteUserRequest req)
     {
@@ -183,41 +180,12 @@ public class AdminUsersController : ControllerBase
         await using var tx = await _context.Database.BeginTransactionAsync();
         try
         {
-            // Tartib muhim: FK "Restrict"/"NoAction" bo'lgan bog'lanishlar avval tozalanadi,
-            // qolganlari (Cascade) Users o'chirilganda avtomatik o'chadi.
             var sql = new[]
             {
-                // 1) Ustozga tegishli guruhlar bilan bog'liq, FK'siz jadvallar
-                @"UPDATE ""CustomVocabularyCollections"" SET ""TargetGroupId"" = NULL
-                  WHERE ""TargetGroupId"" IN (SELECT ""Id"" FROM ""TelegramGroups"" WHERE ""OwnerId"" = {0})",
-                @"DELETE FROM ""AiHomeworkDrafts"" WHERE ""GroupId"" IN (SELECT ""Id"" FROM ""TelegramGroups"" WHERE ""OwnerId"" = {0})",
-                @"DELETE FROM ""TeacherHomeworkContexts"" WHERE ""GroupId"" IN (SELECT ""Id"" FROM ""TelegramGroups"" WHERE ""OwnerId"" = {0})",
-                @"DELETE FROM ""GroupMessageContexts"" WHERE ""GroupId"" IN (SELECT ""Id"" FROM ""TelegramGroups"" WHERE ""OwnerId"" = {0})",
-
-                // 2) Guruhlar (a'zolar, adminlar, vazifalar va topshiriqlar cascade bilan o'chadi)
-                @"DELETE FROM ""TelegramGroups"" WHERE ""OwnerId"" = {0}",
-
-                // 3) Boshqa guruhlarda shu foydalanuvchi yaratgan vazifalar
-                @"DELETE FROM ""Assignments"" WHERE ""CreatorId"" = {0}",
-
-                // 4) Ustozning lug'at to'plamlari
-                @"UPDATE ""AssignmentItems"" SET ""TargetCustomCollectionId"" = NULL
-                  WHERE ""TargetCustomCollectionId"" IN (SELECT ""Id"" FROM ""CustomVocabularyCollections"" WHERE ""TeacherId"" = {0})",
-                @"DELETE FROM ""CustomVocabularyWords""
-                  WHERE ""CollectionId"" IN (SELECT ""Id"" FROM ""CustomVocabularyCollections"" WHERE ""TeacherId"" = {0})",
-                @"DELETE FROM ""CustomVocabularyCollections"" WHERE ""TeacherId"" = {0}",
-
-                // 5) FK'siz shaxsiy ma'lumotlar
-                @"DELETE FROM ""AiHomeworkDrafts"" WHERE ""TeacherId"" = {0}",
-                @"DELETE FROM ""TeacherHomeworkContexts"" WHERE ""TeacherId"" = {0}",
                 @"DELETE FROM ""MediaLikes"" WHERE ""UserId"" = {0}",
-
-                // 6) Boshqalarning javob-izohlari o'chib ketmasligi uchun ularni ildizga ko'taramiz
                 @"UPDATE ""Comments"" SET ""ParentCommentId"" = NULL
                   WHERE ""UserId"" <> {0} AND ""ParentCommentId"" IN (SELECT ""Id"" FROM ""Comments"" WHERE ""UserId"" = {0})",
                 @"DELETE FROM ""Comments"" WHERE ""UserId"" = {0}",
-
-                // 7) Foydalanuvchining o'zi (qolgan bog'lanishlar Cascade / SetNull)
                 @"DELETE FROM ""Users"" WHERE ""Id"" = {0}"
             };
 
@@ -232,11 +200,8 @@ public class AdminUsersController : ControllerBase
         {
             await tx.RollbackAsync();
             _logger.LogError(ex, "Foydalanuvchini o'chirishda xatolik (user {UserId})", id);
-            return StatusCode(500, new { message = "O'chirishda xatolik yuz berdi. Hech narsa o'zgarmadi.", detail = ex.Message });
+            return StatusCode(500, new { message = "O'chirishda xatolik yuz berdi.", detail = ex.Message });
         }
-
-        _logger.LogWarning("🗑 Admin {AdminId} ({AdminName}) foydalanuvchi #{UserId} ({UserName}) ni butunlay o'chirdi",
-            admin.Id, admin.FullName, user.Id, user.FullName);
 
         return Ok(new { message = $"\"{user.FullName}\" va unga tegishli barcha ma'lumotlar butunlay o'chirildi." });
     }

@@ -11,17 +11,16 @@ public class SubtitleParserService : ISubtitleParserService
 {
     public List<Subtitle> ParseSrt(string srtContent, long mediaId)
     {
-        return ParseSubtitles(srtContent, mediaId, null);
+        return ParseSubtitles(srtContent, mediaId);
     }
 
-    public List<Subtitle> ParseSubtitles(string content, long? mediaId, long? episodeId)
+    public List<Subtitle> ParseSubtitles(string content, long? mediaId)
     {
         var subtitles = new List<Subtitle>();
-        
+
         if (string.IsNullOrWhiteSpace(content))
             return subtitles;
 
-        // Clean WebVTT header if present
         var cleanContent = content;
         if (cleanContent.StartsWith("WEBVTT", StringComparison.OrdinalIgnoreCase))
         {
@@ -44,7 +43,6 @@ public class SubtitleParserService : ISubtitleParserService
             int timeLineIndex = -1;
             int cueIndex = autoIndex;
 
-            // Check if first line is a numeric cue or time
             if (Regex.IsMatch(lines[0], @"-->"))
             {
                 timeLineIndex = 0;
@@ -80,7 +78,6 @@ public class SubtitleParserService : ISubtitleParserService
                         subtitles.Add(new Subtitle
                         {
                             MediaId = mediaId ?? 0,
-                            EpisodeId = episodeId,
                             Index = cueIndex,
                             StartTime = startTime,
                             EndTime = endTime,
@@ -98,30 +95,26 @@ public class SubtitleParserService : ISubtitleParserService
     public List<string> ExtractUniqueWords(List<Subtitle> subtitles)
     {
         var allText = string.Join(" ", subtitles.Select(s => s.Text));
-        allText = Regex.Replace(allText, "<.*?>", string.Empty);
-        
-        var matches = Regex.Matches(allText.ToLowerInvariant(), @"\b[a-z']+\b");
-        
-        return matches.Select(m => m.Value)
+        var matches = Regex.Matches(allText.ToLowerInvariant(), @"\b[a-zA-Zа-яА-ЯёЁ']+\b");
+
+        return matches
+            .Select(m => m.Value)
+            .Where(w => w.Length > 1)
             .Distinct()
-            .OrderBy(w => w)
             .ToList();
     }
 
-    private TimeSpan ParseFlexibleTime(string timeStr)
+    private TimeSpan ParseFlexibleTime(string timeString)
     {
-        // Replace comma with dot
-        var normalized = timeStr.Replace(',', '.').Trim();
-        // Format could be: mm:ss.fff or hh:mm:ss.fff
-        var parts = normalized.Split(':');
+        var cleanTime = timeString.Replace(',', '.').Trim();
+        var parts = cleanTime.Split(':');
         if (parts.Length == 2)
         {
-            normalized = "00:" + normalized;
+            cleanTime = "00:" + cleanTime;
         }
-
-        if (TimeSpan.TryParse(normalized, out var time))
+        if (TimeSpan.TryParse(cleanTime, out var ts))
         {
-            return time;
+            return ts;
         }
         return TimeSpan.Zero;
     }
