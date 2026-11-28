@@ -236,7 +236,20 @@ export const api = {
     if (params?.page) query.set('page', params.page.toString());
     if (params?.pageSize) query.set('pageSize', params.pageSize.toString());
 
-    return await request(`/media?${query.toString()}`);
+    const res = await request<any>(`/media?${query.toString()}`);
+    const rawList: any[] = Array.isArray(res) ? res : (res.items || []);
+    const items: MediaItem[] = rawList.map(m => ({
+      ...m,
+      creatorName: m.creatorFullName || m.creatorName,
+      creatorAvatar: m.creatorAvatarUrl || m.creatorAvatar,
+      youtubeId: m.youTubeVideoId || m.youtubeId,
+      thumbnailUrl: m.thumbnailUrl || (m.youTubeVideoId ? `https://i.ytimg.com/vi/${m.youTubeVideoId}/hqdefault.jpg` : undefined)
+    }));
+
+    return {
+      items,
+      totalCount: Array.isArray(res) ? res.length : (res.totalCount || items.length)
+    };
   },
 
   async getMedia(id: number | string): Promise<MediaItem> {
