@@ -13,24 +13,20 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const toggleSidebar = () => setIsSidebarExpanded(!isSidebarExpanded);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
+    <div className="min-h-screen bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
       <Header 
         isSidebarExpanded={isSidebarExpanded}
         toggleSidebar={toggleSidebar}
         openUploadModal={() => setIsUploadOpen(true)}
       />
 
-      <div className="flex-1 flex">
+      <div className="flex-1 flex w-full">
         <Sidebar 
           isExpanded={isSidebarExpanded}
           toggleSidebar={toggleSidebar}
         />
 
-        <main 
-          className={`flex-1 transition-all duration-300 min-h-[calc(100vh-3.5rem)] overflow-x-hidden ${
-            isSidebarExpanded ? 'lg:ml-64 ml-0' : 'lg:ml-20 ml-0'
-          }`}
-        >
+        <main className="flex-1 min-w-0 pb-20 md:pb-8">
           {children}
         </main>
       </div>

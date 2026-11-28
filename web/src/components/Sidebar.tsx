@@ -12,9 +12,9 @@ import {
   BookMarked, 
   History, 
   User as UserIcon,
-  Sparkles
+  Sparkles,
+  X
 } from 'lucide-react';
-import './Sidebar.css';
 
 interface SidebarProps {
   isExpanded: boolean;
@@ -36,72 +36,211 @@ export default function Sidebar({ isExpanded, toggleSidebar }: SidebarProps) {
 
   return (
     <>
-      {isExpanded && (
-        <div 
-          className="fixed inset-0 bg-black/40 backdrop-blur-xs z-30 lg:hidden"
-          onClick={toggleSidebar} 
-        />
-      )}
-      
+      {/* =========================================================================
+          1. Desktop Sidebar (Sticky in flex flow, NEVER overlaps main content)
+          ========================================================================= */}
       <aside 
-        className={`fixed top-14 left-0 bottom-0 z-30 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all duration-300 flex flex-col ${
-          isExpanded ? 'w-64' : 'w-20'
+        className={`hidden lg:flex flex-col shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-all duration-200 select-none z-30 ${
+          isExpanded ? 'w-60 px-3 py-3' : 'w-18 px-1 py-3'
         }`}
       >
-        <div className="flex-1 py-4 px-2 space-y-1 overflow-y-auto">
+        <div className="flex-1 space-y-1 overflow-y-auto overflow-x-hidden no-scrollbar">
           {links.map((item) => {
             const Icon = item.icon;
             const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
 
+            if (!isExpanded) {
+              // Collapsed YouTube-style mini item
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  className={`flex flex-col items-center justify-center gap-1.5 py-3 px-1 rounded-xl transition-colors ${
+                    isActive
+                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                      : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title={item.label}
+                >
+                  <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-red-600 dark:text-red-500' : ''}`} />
+                  <span className="text-[10px] text-center font-medium leading-none truncate w-full px-1">
+                    {item.label}
+                  </span>
+                </Link>
+              );
+            }
+
+            // Expanded full item
             return (
               <Link
                 key={item.href}
                 href={item.href}
-                className={`flex items-center gap-4 px-3 py-3 rounded-2xl font-semibold text-xs sm:text-sm transition ${
+                className={`flex items-center gap-4 px-3.5 py-2.5 rounded-xl font-medium text-sm transition-colors ${
                   isActive
-                    ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-bold'
-                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-                } ${!isExpanded ? 'justify-center' : ''}`}
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                }`}
                 title={item.label}
               >
-                <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-blue-600 dark:text-blue-400' : ''}`} />
-                {isExpanded && <span className="truncate">{item.label}</span>}
+                <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-red-600 dark:text-red-500' : ''}`} />
+                <span className="truncate">{item.label}</span>
               </Link>
             );
           })}
 
-          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 my-2" />
+          <div className="my-2 border-t border-slate-100 dark:border-slate-800" />
 
-          {/* Profile link */}
-          <Link
-            href="/profile/me"
-            className={`flex items-center gap-4 px-3 py-3 rounded-2xl font-semibold text-xs sm:text-sm transition ${
-              pathname?.startsWith('/profile')
-                ? 'bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 font-bold'
-                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white'
-            } ${!isExpanded ? 'justify-center' : ''}`}
-            title="Mening Kanalim"
-          >
-            <UserIcon className="w-5 h-5 shrink-0" />
-            {isExpanded && <span className="truncate">Mening Kanalim</span>}
-          </Link>
+          {/* Profile Channel Link */}
+          {isExpanded ? (
+            <Link
+              href="/profile/me"
+              className={`flex items-center gap-4 px-3.5 py-2.5 rounded-xl font-medium text-sm transition-colors ${
+                pathname?.startsWith('/profile')
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+              }`}
+              title="Mening Kanalim"
+            >
+              <UserIcon className="w-5 h-5 shrink-0" />
+              <span className="truncate">Mening Kanalim</span>
+            </Link>
+          ) : (
+            <Link
+              href="/profile/me"
+              className={`flex flex-col items-center justify-center gap-1.5 py-3 px-1 rounded-xl transition-colors ${
+                pathname?.startsWith('/profile')
+                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+              }`}
+              title="Mening Kanalim"
+            >
+              <UserIcon className="w-5 h-5 shrink-0" />
+              <span className="text-[10px] text-center font-medium leading-none truncate w-full px-1">
+                Kanalim
+              </span>
+            </Link>
+          )}
         </div>
 
-        {/* Bottom Creator badge if expanded */}
+        {/* Bottom Banner only when fully expanded */}
         {isExpanded && (
-          <div className="p-4 border-t border-slate-100 dark:border-slate-800">
-            <div className="bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-slate-800 dark:to-slate-800/60 p-3 rounded-2xl border border-blue-100 dark:border-slate-700">
-              <div className="flex items-center gap-2 text-xs font-bold text-blue-700 dark:text-blue-400">
-                <Sparkles className="w-4 h-4 text-amber-500" />
-                <span>Lanswitch YouTube 2.0</span>
+          <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+                <span>Lanswitch 2.0</span>
               </div>
-              <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
                 Subtitrlar bilan bepul video tahlil va so'z o'rganish.
               </p>
             </div>
           </div>
         )}
       </aside>
+
+      {/* =========================================================================
+          2. Mobile Slide-Over Drawer (< 1024px)
+          ========================================================================= */}
+      {isExpanded && (
+        <div className="fixed inset-0 z-50 lg:hidden">
+          {/* Backdrop */}
+          <div 
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity"
+            onClick={toggleSidebar} 
+          />
+
+          {/* Drawer Sheet */}
+          <aside className="fixed inset-y-0 left-0 w-64 max-w-[80vw] bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 p-4 flex flex-col shadow-2xl z-50 animate-in slide-in-from-left duration-200">
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between pb-3 mb-2 border-b border-slate-100 dark:border-slate-800">
+              <span className="font-extrabold text-base text-slate-900 dark:text-white">
+                Menyu
+              </span>
+              <button 
+                onClick={toggleSidebar}
+                className="p-1.5 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 space-y-1 overflow-y-auto no-scrollbar">
+              {links.map((item) => {
+                const Icon = item.icon;
+                const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
+
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={toggleSidebar}
+                    className={`flex items-center gap-4 px-3.5 py-3 rounded-xl font-medium text-sm transition-colors ${
+                      isActive
+                        ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                        : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-red-600 dark:text-red-500' : ''}`} />
+                    <span>{item.label}</span>
+                  </Link>
+                );
+              })}
+
+              <div className="my-2 border-t border-slate-100 dark:border-slate-800" />
+
+              <Link
+                href="/profile/me"
+                onClick={toggleSidebar}
+                className={`flex items-center gap-4 px-3.5 py-3 rounded-xl font-medium text-sm transition-colors ${
+                  pathname?.startsWith('/profile')
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white font-bold'
+                    : 'text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                <UserIcon className="w-5 h-5 shrink-0" />
+                <span>Mening Kanalim</span>
+              </Link>
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* =========================================================================
+          3. Mobile Bottom Navigation Bar (< 768px)
+          ========================================================================= */}
+      <nav className="fixed bottom-0 inset-x-0 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 flex items-center justify-around z-40 md:hidden px-2">
+        {links.slice(0, 4).map((item) => {
+          const Icon = item.icon;
+          const isActive = pathname === item.href || (item.href !== '/' && pathname?.startsWith(item.href));
+
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 px-2 rounded-lg transition-colors ${
+                isActive
+                  ? 'text-red-600 dark:text-red-500 font-bold'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              <Icon className="w-5 h-5 shrink-0" />
+              <span className="text-[10px] leading-tight">{item.label}</span>
+            </Link>
+          );
+        })}
+
+        <Link
+          href="/profile/me"
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 px-2 rounded-lg transition-colors ${
+            pathname?.startsWith('/profile')
+              ? 'text-red-600 dark:text-red-500 font-bold'
+              : 'text-slate-500 dark:text-slate-400'
+          }`}
+        >
+          <UserIcon className="w-5 h-5 shrink-0" />
+          <span className="text-[10px] leading-tight">Profil</span>
+        </Link>
+      </nav>
     </>
   );
 }
