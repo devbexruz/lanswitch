@@ -736,6 +736,106 @@ ASOSIY TALABLAR:
         return "";
     }
 
+    public async Task<List<Subtitle>> TranscribeYouTubeVideoAsync(string youtubeVideoId, long mediaId)
+    {
+        var subtitles = new List<Subtitle>();
+        if (string.IsNullOrWhiteSpace(_apiKey) || _apiKey == "YOUR_GEMINI_API_KEY_HERE" || string.IsNullOrWhiteSpace(youtubeVideoId))
+            return subtitles;
+
+        var prompt = @"Transcribe all the spoken audio of this video into a synchronized JSON array of subtitles for English language learners.
+Each item must have exactly these keys:
+- 'Index': integer sequence starting from 1
+- 'StartTime': string in format 'hh:mm:ss,fff' (e.g. '00:00:01,250')
+- 'EndTime': string in format 'hh:mm:ss,fff' (e.g. '00:00:04,800')
+- 'Text': the exact sentence spoken in English
+
+Return ONLY a raw JSON array of objects without markdown formatting or code fences. If no speech is present, return [].";
+
+        var requestBody = new
+        {
+            contents = new[]
+            {
+                new
+                {
+                    parts = new object[]
+                    {
+                        new { fileData = new { fileUri = $"https://www.youtube.com/watch?v={youtubeVideoId}", mimeType = "video/*" } },
+                        new { text = prompt }
+                    }
+                }
+            },
+            generationConfig = new
+            {
+                responseMimeType = "application/json",
+                temperature = 0.1
+            }
+        };
+
+        var generateUrl = $"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={_apiKey}";
+        var content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
+
+        try
+        {
+            var response = await _httpClient.PostAsync(generateUrl, content);
+            if (!response.IsSuccessStatusCode)
+            {
+                var err = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"Gemini YouTube Transcription Error for {youtubeVideoId}: {err}");
+                return subtitles;
+            }
+
+            var responseJson = await response.Content.ReadAsStringAsync();
+            using var jsonDoc = JsonDocument.Parse(responseJson);
+
+            string? textResult = null;
+            try
+            {
+                textResult = jsonDoc.RootElement
+                    .GetProperty("candidates")[0]
+                    .GetProperty("content")
+                    .GetProperty("parts")[0]
+                    .GetProperty("text").GetString();
+            }
+            catch { }
+
+            if (string.IsNullOrWhiteSpace(textResult)) return subtitles;
+
+            var cleanJson = CleanJsonBlock(textResult);
+            if (cleanJson == "[]") return subtitles;
+
+            var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+            var dtoList = JsonSerializer.Deserialize<List<GeminiSubtitleDto>>(cleanJson, options);
+
+            if (dtoList != null)
+            {
+                int idx = 1;
+                foreach (var dto in dtoList)
+                {
+                    if (string.IsNullOrWhiteSpace(dto.Text)) continue;
+                    TimeSpan.TryParse(dto.StartTime?.Replace(',', '.'), out var st);
+                    TimeSpan.TryParse(dto.EndTime?.Replace(',', '.'), out var et);
+                    if (et <= st) et = st.Add(TimeSpan.FromSeconds(3));
+
+                    subtitles.Add(new Subtitle
+                    {
+                        MediaId = mediaId,
+                        Index = idx++,
+                        StartTime = st,
+                        EndTime = et,
+                        Text = dto.Text.Trim(),
+                        CreatedAt = DateTime.UtcNow
+                    });
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Error transcribing YouTube video {youtubeVideoId}: {ex.Message}");
+        }
+
+        return subtitles;
+    }
+
     private static string CleanJsonBlock(string raw)
     {
         var clean = raw.Trim();
@@ -745,3 +845,4 @@ ASOSIY TALABLAR:
         return clean.Trim();
     }
 }
+

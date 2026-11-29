@@ -38,35 +38,66 @@ public class SubtitleController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetSubtitles([FromQuery] string? mediaId = null, [FromQuery] string? token = null)
     {
-        IQueryable<Subtitle> query = _context.Subtitles
-            .AsNoTracking()
-            .Include(s => s.Gaps)
-            .Include(s => s.SubtitleWords)
-                .ThenInclude(sw => sw.Word)
-                    .ThenInclude(w => w!.Translates);
-
         var rawIdentifier = !string.IsNullOrWhiteSpace(token) ? token : mediaId;
+        Media? targetMedia = null;
+        long resolvedMediaId = 0;
+
         if (!string.IsNullOrWhiteSpace(rawIdentifier))
         {
             if (long.TryParse(rawIdentifier, out var numericId))
             {
-                query = query.Where(s => s.MediaId == numericId);
+                resolvedMediaId = numericId;
+                targetMedia = await _context.Medias.FirstOrDefaultAsync(m => m.Id == numericId);
             }
             else
             {
-                var targetMedia = await _context.Medias.AsNoTracking().FirstOrDefaultAsync(m => m.Token == rawIdentifier);
-                if (targetMedia != null)
-                {
-                    query = query.Where(s => s.MediaId == targetMedia.Id);
-                }
-                else
-                {
-                    return Ok(Array.Empty<object>());
-                }
+                targetMedia = await _context.Medias.FirstOrDefaultAsync(m => m.Token == rawIdentifier);
+                if (targetMedia != null) resolvedMediaId = targetMedia.Id;
             }
         }
 
-        var result = await query.OrderBy(s => s.Index).ToListAsync();
+        if (resolvedMediaId == 0 && targetMedia == null)
+        {
+            return Ok(Array.Empty<object>());
+        }
+
+        var result = await _context.Subtitles
+            .AsNoTracking()
+            .Include(s => s.Gaps)
+            .Include(s => s.SubtitleWords)
+                .ThenInclude(sw => sw.Word)
+                    .ThenInclude(w => w!.Translates)
+            .Where(s => s.MediaId == resolvedMediaId)
+            .OrderBy(s => s.Index)
+            .ToListAsync();
+
+        // Auto-transcribe YouTube video with Gemini if subtitles are missing
+        if (result.Count == 0 && targetMedia != null && !string.IsNullOrWhiteSpace(targetMedia.YouTubeVideoId))
+        {
+            try
+            {
+                var generated = await _geminiService.TranscribeYouTubeVideoAsync(targetMedia.YouTubeVideoId, targetMedia.Id);
+                if (generated != null && generated.Count > 0)
+                {
+                    _context.Subtitles.AddRange(generated);
+                    await _context.SaveChangesAsync();
+
+                    result = await _context.Subtitles
+                        .AsNoTracking()
+                        .Include(s => s.Gaps)
+                        .Include(s => s.SubtitleWords)
+                            .ThenInclude(sw => sw.Word)
+                                .ThenInclude(w => w!.Translates)
+                        .Where(s => s.MediaId == resolvedMediaId)
+                        .OrderBy(s => s.Index)
+                        .ToListAsync();
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Error during on-demand YouTube subtitle transcription: {ex.Message}");
+            }
+        }
 
         var projectedResult = result.Select(s => new
         {
@@ -96,6 +127,27 @@ public class SubtitleController : ControllerBase
 
         return Ok(projectedResult);
     }
+
+    [HttpPost("transcribe-youtube/{id}")]
+    public async Task<IActionResult> TranscribeYouTubeVideo(long id)
+    {
+        var media = await _context.Medias.FirstOrDefaultAsync(m => m.Id == id);
+        if (media == null) return NotFound("Media not found");
+        if (string.IsNullOrWhiteSpace(media.YouTubeVideoId)) return BadRequest("Media is not a YouTube video");
+
+        var generated = await _geminiService.TranscribeYouTubeVideoAsync(media.YouTubeVideoId, media.Id);
+        if (generated.Count == 0) return BadRequest("Could not transcribe video audio");
+
+        // Remove old subtitles for this media if any
+        var old = await _context.Subtitles.Where(s => s.MediaId == media.Id).ToListAsync();
+        if (old.Count > 0) _context.Subtitles.RemoveRange(old);
+
+        _context.Subtitles.AddRange(generated);
+        await _context.SaveChangesAsync();
+
+        return Ok(new { count = generated.Count, message = "YouTube subtitles transcribed successfully" });
+    }
+
 
     [HttpPost("{id}/analyze")]
     public async Task<IActionResult> AnalyzeSubtitle(long id)

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useSearchParams, useParams } from 'next/navigation';
 import { api, PlaylistDto } from '../../../utils/api';
 import { useAuth } from '../../../context/AuthContext';
 import YouTubeIcon from '../../../components/YouTubeIcon';
@@ -18,8 +18,10 @@ import {
 } from 'lucide-react';
 
 function PlaylistDetailContent() {
+  const params = useParams();
   const searchParams = useSearchParams();
-  const playlistId = searchParams.get('id') || '1';
+  const playlistId = (params?.id as string) || searchParams.get('id') || '1';
+
 
   const { user } = useAuth();
   const [playlist, setPlaylist] = useState<PlaylistDto | null>(null);

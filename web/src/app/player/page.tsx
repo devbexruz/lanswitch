@@ -71,6 +71,7 @@ export function PlayerContent() {
   const [isMuted, setIsMuted] = useState(false);
   const [showSubtitlesOnVideo, setShowSubtitlesOnVideo] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
+  const [isSubtitlesLoading, setIsSubtitlesLoading] = useState(false);
 
   // Selected subtitle index for focused analysis
   const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number>(0);
@@ -108,6 +109,7 @@ export function PlayerContent() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const ytPlayerRef = useRef<any>(null);
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
   const activeTranscriptItemRef = useRef<HTMLDivElement | null>(null);
 
@@ -159,14 +161,30 @@ export function PlayerContent() {
   const prevEpisode = currentItemIdx > 0 ? playlistItems[currentItemIdx - 1] : null;
   const nextEpisode = currentItemIdx >= 0 && currentItemIdx < playlistItems.length - 1 ? playlistItems[currentItemIdx + 1] : null;
 
-  const loadSubtitles = async (id: string | number) => {
+  const loadSubtitles = async (id: string | number, retryCount = 0) => {
     try {
+      setIsSubtitlesLoading(true);
       const subs = await api.getSubtitles(id);
-      setSubtitles(subs || []);
+      if (subs && subs.length > 0) {
+        setSubtitles(subs);
+        setIsSubtitlesLoading(false);
+      } else {
+        setSubtitles([]);
+        // If empty on first request and it is a YouTube video, retry after 5s while Gemini transcribes
+        if (retryCount < 2) {
+          setTimeout(() => {
+            loadSubtitles(id, retryCount + 1);
+          }, 5000);
+        } else {
+          setIsSubtitlesLoading(false);
+        }
+      }
     } catch (e) {
       console.warn('Failed to load subtitles:', e);
+      setIsSubtitlesLoading(false);
     }
   };
+
 
   const loadChatHistory = async (id: string | number) => {
     try {
@@ -275,18 +293,79 @@ export function PlayerContent() {
       .map((w, idx) => ({ id: idx, text: w, translation: undefined }));
   }, [currentSub]);
 
-  // YouTube Iframe PostMessage Time Listener
+  // YouTube Iframe PostMessage & YT.Player Time Listener
   useEffect(() => {
     if (!media?.youtubeId) return;
 
+    // Dynamically inject YouTube Iframe API if not loaded
+    if (typeof window !== 'undefined' && !(window as any).YT) {
+      const existingScript = document.querySelector('script[src*="youtube.com/iframe_api"]');
+      if (!existingScript) {
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        const firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag?.parentNode?.insertBefore(tag, firstScriptTag);
+      }
+    }
+
+    let isSubscribed = true;
+
+    const setupYtPlayer = () => {
+      if (!isSubscribed) return;
+      if ((window as any).YT && (window as any).YT.Player) {
+        try {
+          if (!ytPlayerRef.current) {
+            ytPlayerRef.current = new (window as any).YT.Player('youtube-player-iframe', {
+              events: {
+                onStateChange: (event: any) => {
+                  if (!isSubscribed) return;
+                  // 1 = PLAYING, 2 = PAUSED, 0 = ENDED
+                  setIsPlaying(event.data === 1);
+                  if (event.data === 1 && ytPlayerRef.current?.getDuration) {
+                    const d = ytPlayerRef.current.getDuration();
+                    if (d > 0) setDuration(d);
+                  }
+                }
+              }
+            });
+          }
+        } catch (e) {
+          // YT.Player might already be initialized or waiting for DOM
+        }
+      }
+    };
+
+    if ((window as any).YT && (window as any).YT.Player) {
+      setupYtPlayer();
+    } else {
+      const prevHandler = (window as any).onYouTubeIframeAPIReady;
+      (window as any).onYouTubeIframeAPIReady = () => {
+        if (typeof prevHandler === 'function') prevHandler();
+        setupYtPlayer();
+      };
+    }
+
+    // High frequency interval (every 250ms) to read playback time
     const interval = setInterval(() => {
-      if (iframeRef.current && iframeRef.current.contentWindow) {
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.getCurrentTime === 'function') {
+        try {
+          const t = ytPlayerRef.current.getCurrentTime();
+          if (typeof t === 'number' && !isNaN(t) && t >= 0) {
+            setCurrentTime(t);
+          }
+          const d = ytPlayerRef.current.getDuration?.();
+          if (typeof d === 'number' && d > 0) {
+            setDuration(d);
+          }
+        } catch {}
+      } else if (iframeRef.current && iframeRef.current.contentWindow) {
+        // Fallback postMessage handshake
         iframeRef.current.contentWindow.postMessage(
           JSON.stringify({ event: 'listening', id: iframeRef.current.id }),
           '*'
         );
       }
-    }, 500);
+    }, 250);
 
     const handleMessage = (e: MessageEvent) => {
       try {
@@ -307,8 +386,15 @@ export function PlayerContent() {
 
     window.addEventListener('message', handleMessage);
     return () => {
+      isSubscribed = false;
       clearInterval(interval);
       window.removeEventListener('message', handleMessage);
+      try {
+        if (ytPlayerRef.current?.destroy) {
+          ytPlayerRef.current.destroy();
+        }
+      } catch {}
+      ytPlayerRef.current = null;
     };
   }, [media?.youtubeId]);
 
@@ -330,11 +416,15 @@ export function PlayerContent() {
     const target = Math.max(0, Math.min(seconds, duration || 999999));
     setCurrentTime(target);
 
-    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
-        '*'
-      );
+    if (media?.youtubeId) {
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.seekTo === 'function') {
+        ytPlayerRef.current.seekTo(target, true);
+      } else if (iframeRef.current && iframeRef.current.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
+          '*'
+        );
+      }
     } else if (videoRef.current) {
       videoRef.current.currentTime = target;
     }
@@ -342,13 +432,23 @@ export function PlayerContent() {
 
   // Play / Pause toggle
   const togglePlay = () => {
-    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
-      const cmd = isPlaying ? 'pauseVideo' : 'playVideo';
-      iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: cmd, args: [] }),
-        '*'
-      );
-      setIsPlaying(!isPlaying);
+    if (media?.youtubeId) {
+      if (ytPlayerRef.current) {
+        if (isPlaying) {
+          ytPlayerRef.current.pauseVideo?.();
+          setIsPlaying(false);
+        } else {
+          ytPlayerRef.current.playVideo?.();
+          setIsPlaying(true);
+        }
+      } else if (iframeRef.current && iframeRef.current.contentWindow) {
+        const cmd = isPlaying ? 'pauseVideo' : 'playVideo';
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: cmd, args: [] }),
+          '*'
+        );
+        setIsPlaying(!isPlaying);
+      }
     } else if (videoRef.current) {
       if (videoRef.current.paused) {
         videoRef.current.play();
@@ -363,15 +463,20 @@ export function PlayerContent() {
   // Change playback speed
   const changeSpeed = (speed: number) => {
     setPlaybackSpeed(speed);
-    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [speed] }),
-        '*'
-      );
+    if (media?.youtubeId) {
+      if (ytPlayerRef.current && typeof ytPlayerRef.current.setPlaybackRate === 'function') {
+        ytPlayerRef.current.setPlaybackRate(speed);
+      } else if (iframeRef.current && iframeRef.current.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [speed] }),
+          '*'
+        );
+      }
     } else if (videoRef.current) {
       videoRef.current.playbackRate = speed;
     }
   };
+
 
   // Subtitle select by user
   const handleSelectSubtitle = (index: number) => {
@@ -1118,41 +1223,81 @@ export function PlayerContent() {
                 <Subtitles className="w-4 h-4 text-blue-600" />
                 <span>Barcha Dialoglar ({subtitles.length})</span>
               </h3>
+              {isSubtitlesLoading && (
+                <div className="flex items-center gap-1.5 text-xs text-blue-600 font-medium">
+                  <span className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                  <span className="text-[11px]">Subtitr yuklanmoqda...</span>
+                </div>
+              )}
             </div>
 
             <div 
               ref={transcriptScrollRef}
               className="space-y-1.5 max-h-[360px] overflow-y-auto no-scrollbar pr-1"
             >
-              {subtitles.map((sub, idx) => {
-                const isActive = activeSubtitleIndex === idx;
-                const isSelected = selectedSubtitleIndex === idx;
+              {isSubtitlesLoading && subtitles.length === 0 ? (
+                <div className="py-12 text-center">
+                  <div className="w-7 h-7 border-2 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-3" />
+                  <p className="text-xs text-slate-600 dark:text-slate-400 font-medium">
+                    AI orqali subtitrlar tahlil qilinmoqda...
+                  </p>
+                  <p className="text-[10px] text-slate-400 mt-1">
+                    Iltimos bir necha soniya kuting
+                  </p>
+                </div>
+              ) : subtitles.length === 0 ? (
+                <div className="py-8 text-center px-3">
+                  <p className="text-xs text-slate-500 mb-3">Ushbu video uchun hozircha subtitrlar mavjud emas.</p>
+                  {media?.sourceType === 'YouTube' && media?.id && (
+                    <button
+                      onClick={async () => {
+                        setIsSubtitlesLoading(true);
+                        try {
+                          await fetch(`/api/subtitle/transcribe-youtube/${media.id}`, { method: 'POST' });
+                          await loadSubtitles(mediaId);
+                        } catch {
+                          await loadSubtitles(mediaId);
+                        } finally {
+                          setIsSubtitlesLoading(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition"
+                    >
+                      ⚡ Subtitrlarni AI bilan yaratish
+                    </button>
+                  )}
+                </div>
+              ) : (
+                subtitles.map((sub, idx) => {
+                  const isActive = activeSubtitleIndex === idx;
+                  const isSelected = selectedSubtitleIndex === idx;
 
-                return (
-                  <div
-                    key={sub.id}
-                    ref={isActive ? activeTranscriptItemRef : null}
-                    onClick={() => {
-                      handleSelectSubtitle(idx);
-                      seekTo(sub.startTimeSeconds);
-                    }}
-                    className={`p-2.5 rounded-2xl transition cursor-pointer flex items-start gap-2.5 ${
-                      isActive
-                        ? 'bg-blue-50 dark:bg-blue-900/30 border-l-4 border-blue-600 dark:border-blue-400 font-semibold'
-                        : isSelected
-                        ? 'bg-slate-100 dark:bg-slate-800'
-                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
-                    }`}
-                  >
-                    <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-1.5 py-0.5 rounded-md shrink-0 mt-0.5">
-                      {formatSecondsToMMSS(sub.startTimeSeconds)}
-                    </span>
-                    <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug flex-1">
-                      {sub.text}
-                    </p>
-                  </div>
-                );
-              })}
+                  return (
+                    <div
+                      key={sub.id}
+                      ref={isActive ? activeTranscriptItemRef : null}
+                      onClick={() => {
+                        handleSelectSubtitle(idx);
+                        seekTo(sub.startTimeSeconds);
+                      }}
+                      className={`p-2.5 rounded-2xl transition cursor-pointer flex items-start gap-2.5 ${
+                        isActive
+                          ? 'bg-blue-50 dark:bg-blue-900/30 border-l-4 border-blue-600 dark:border-blue-400 font-semibold'
+                          : isSelected
+                          ? 'bg-slate-100 dark:bg-slate-800'
+                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                      }`}
+                    >
+                      <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-1.5 py-0.5 rounded-md shrink-0 mt-0.5">
+                        {formatSecondsToMMSS(sub.startTimeSeconds)}
+                      </span>
+                      <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug flex-1">
+                        {sub.text}
+                      </p>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </>

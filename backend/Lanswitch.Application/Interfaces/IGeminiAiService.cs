@@ -95,4 +95,6 @@ public interface IGeminiAiService
     Task<string> ChatWithContextAsync(string userMessage, List<MediaChatMessage> history, List<Subtitle> contextSubtitles, long? currentSubtitleId = null, string targetLanguage = "Ingliz");
     Task<string> TranslateWordAsync(string word, string sourceLanguage = "auto");
     Task<string> TranscribeVoiceAudioAsync(byte[] audioBytes, string mimeType = "audio/ogg");
+    Task<List<Subtitle>> TranscribeYouTubeVideoAsync(string youtubeVideoId, long mediaId);
 }
+
