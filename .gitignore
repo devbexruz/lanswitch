@@ -45,3 +45,4 @@ tools/
 *.ntvs*
 *.njsproj
 *.sln.docstates
+hf_*.json

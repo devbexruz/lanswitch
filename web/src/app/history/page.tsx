@@ -104,13 +104,10 @@ export default function HistoryPage() {
                   </Link>
 
                   <div className="flex items-center gap-2 mt-1 text-xs text-slate-400">
-                    {v.sourceType === 'YouTube' ? (
-                      <span className="flex items-center gap-1 text-red-600 font-bold">
-                        <YouTubeIcon className="w-3.5 h-3.5" /> YouTube
-                      </span>
-                    ) : (
-                      <span>{v.creatorName || 'Muallif'}</span>
-                    )}
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">
+                      {v.creatorName || (v as any).youTubeChannelName || 'Lanswitch'}
+                    </span>
+
                     <span>•</span>
                     <span>{v.viewsCount || 0} ko'rildi</span>
                     {v.level && (

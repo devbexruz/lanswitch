@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { api, MediaItem, Tag } from '../utils/api';
+import { getMediaStatus } from '../utils/mediaUtils';
 import AddToPlaylistModal from '../components/AddToPlaylistModal';
 import YouTubeIcon from '../components/YouTubeIcon';
 import { 
@@ -12,6 +13,7 @@ import {
   Film,
   Video
 } from 'lucide-react';
+
 
 const CEFR_LEVELS = ['All', 'A1', 'A2', 'B1', 'B2', 'C1', 'C2'];
 
@@ -178,15 +180,21 @@ export default function HomePage() {
 
                     {/* Source & Level Badges */}
                     <div className="absolute top-2 left-2 flex items-center gap-1">
-                      {isYoutube ? (
-                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-600 text-white text-[10px] font-extrabold shadow-sm">
-                          <YouTubeIcon className="w-3 h-3 fill-current" />
-                          YouTube
-                        </span>
-                      ) : (
-                        <span className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold shadow-sm">
-                          <Video className="w-3 h-3" />
-                          Upload
+                      {/* Media Status: Kino, Serial, Darslik, Podcast, Musiqa */}
+                      {(() => {
+                        const status = getMediaStatus(v);
+                        return (
+                          <span className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold shadow-sm ${status.badgeClass}`}>
+                            <span>{status.icon}</span>
+                            <span>{status.label}</span>
+                          </span>
+                        );
+                      })()}
+
+                      {/* Small subtle source indicator if YouTube */}
+                      {isYoutube && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-white text-[10px] flex items-center" title="YouTube video">
+                          <YouTubeIcon className="w-2.5 h-2.5 fill-red-500" />
                         </span>
                       )}
 
@@ -196,6 +204,7 @@ export default function HomePage() {
                         </span>
                       )}
                     </div>
+
 
                     {/* Add to playlist quick button */}
                     <button

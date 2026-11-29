@@ -175,13 +175,10 @@ function PlaylistDetailContent() {
                           </h4>
                         </Link>
                         <div className="flex items-center gap-2 mt-1 text-xs text-slate-400">
-                          {m.sourceType === 'YouTube' ? (
-                            <span className="flex items-center gap-1 text-red-600 font-bold">
-                              <YouTubeIcon className="w-3.5 h-3.5" /> YouTube
-                            </span>
-                          ) : (
-                            <span>{m.creatorName || 'Muallif'}</span>
-                          )}
+                          <span className="flex items-center gap-1 font-semibold text-slate-600 dark:text-slate-300">
+                            {m.creatorName || (m as any).youTubeChannelName || (playlist.type === 'Tutorial' ? 'Darslik' : 'Lanswitch')}
+                          </span>
+
                           <span>•</span>
                           <span>{m.viewsCount || 0} ko'rildi</span>
                           {m.level && (

@@ -4,7 +4,9 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { api, SearchResultItem, YouTubeSearchItem } from '../../utils/api';
+import { getMediaStatus } from '../../utils/mediaUtils';
 import YouTubeIcon from '../../components/YouTubeIcon';
+
 import { 
   Sparkles, 
   Play, 
@@ -266,15 +268,23 @@ function SearchContent() {
                       <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
                         <Play className="w-6 h-6 fill-current" />
                       </div>
-                      {m.sourceType === 'YouTube' ? (
-                        <span className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold shadow-md">
-                          <YouTubeIcon className="w-3 h-3 fill-current" /> YouTube
-                        </span>
-                      ) : (
-                        <span className="absolute top-2 left-2 flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-bold shadow-md">
-                          Upload
-                        </span>
-                      )}
+                      {/* Media Status: Kino, Serial, Darslik, etc. */}
+                      {(() => {
+                        const status = getMediaStatus(m);
+                        return (
+                          <div className="absolute top-2 left-2 flex items-center gap-1">
+                            <span className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold shadow-md ${status.badgeClass}`}>
+                              <span>{status.icon}</span>
+                              <span>{status.label}</span>
+                            </span>
+                            {m.sourceType === 'YouTube' && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-xs text-white text-[10px] flex items-center" title="YouTube video">
+                                <YouTubeIcon className="w-2.5 h-2.5 fill-red-500" />
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                       {m.level && (
                         <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-md bg-black/70 text-amber-300 text-[10px] font-bold">
                           {m.level}
@@ -304,13 +314,14 @@ function SearchContent() {
                         )}
 
                         <div className="flex items-center gap-3 mt-2 text-xs text-slate-400">
-                          <span>{m.creatorName || (m.sourceType === 'YouTube' ? 'YouTube' : 'Muallif')}</span>
+                          <span>{m.creatorName || (m as any).youTubeChannelName || 'Lanswitch'}</span>
                           <span>•</span>
                           <span>{m.viewsCount || 0} ko&apos;rildi</span>
                           <span>•</span>
                           <span>{m.likesCount || 0} like</span>
                         </div>
                       </div>
+
 
                       {/* Subtitle Scene Matches */}
                       {r.sceneMatches && r.sceneMatches.length > 0 && (
