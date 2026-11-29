@@ -14,11 +14,16 @@ public class SearchController : ControllerBase
 {
     private readonly IHybridSearchService _searchService;
     private readonly AppDbContext _db;
+    private readonly IYouTubeIntegrationService _youtubeService;
 
-    public SearchController(IHybridSearchService searchService, AppDbContext db)
+    public SearchController(
+        IHybridSearchService searchService, 
+        AppDbContext db,
+        IYouTubeIntegrationService youtubeService)
     {
         _searchService = searchService;
         _db = db;
+        _youtubeService = youtubeService;
     }
 
     private long? GetCurrentUserId()
@@ -44,6 +49,45 @@ public class SearchController : ControllerBase
         var userId = GetCurrentUserId();
         var results = await _searchService.SearchMediasAsync(q, tag, languageId, level, sortBy, userId, limit);
         return Ok(results);
+    }
+
+    /// <summary>
+    /// YouTube'dan to'g'ridan-to'g'ri qidirish (Tizimda mavjudligi tekshiriladi)
+    /// </summary>
+    [HttpGet("youtube")]
+    public async Task<IActionResult> SearchYouTube([FromQuery] string q, [FromQuery] int limit = 25)
+    {
+        if (string.IsNullOrWhiteSpace(q)) return Ok(System.Array.Empty<object>());
+        var results = await _youtubeService.SearchYouTubeAsync(q, limit);
+        return Ok(results);
+    }
+
+    public record ImportYouTubeRequest(string UrlOrId, string? CustomTitle = null, long? PlaylistId = null);
+
+    /// <summary>
+    /// YouTube videoni tizimga import qilish (Description, Teglar va R2 Thumbnail yuklash bilan)
+    /// </summary>
+    [HttpPost("youtube/import")]
+    public async Task<IActionResult> ImportFromYouTube([FromBody] ImportYouTubeRequest req)
+    {
+        var vid = _youtubeService.ExtractVideoId(req.UrlOrId);
+        if (string.IsNullOrEmpty(vid))
+            return BadRequest(new { message = "Yaroqsiz YouTube havola yoki video ID." });
+
+        var media = await _youtubeService.GetOrCreateMediaFromYouTubeAsync(vid, req.CustomTitle, req.PlaylistId);
+        return Ok(new
+        {
+            media.Id,
+            media.Token,
+            media.Title,
+            media.Description,
+            media.ThumbnailUrl,
+            media.DurationSeconds,
+            media.YouTubeVideoId,
+            media.YouTubeChannelName,
+            media.Level,
+            media.LanguageId
+        });
     }
 
     /// <summary>

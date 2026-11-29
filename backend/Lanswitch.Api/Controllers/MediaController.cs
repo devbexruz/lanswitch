@@ -21,15 +21,18 @@ public class MediaController : ControllerBase
     private readonly IGenericRepository<Media> _mediaRepository;
     private readonly IUploadQuotaService _quotaService;
     private readonly IPopularityScoringService _popularityService;
+    private readonly IYouTubeIntegrationService _youtubeService;
 
     public MediaController(
         IGenericRepository<Media> mediaRepository,
         IUploadQuotaService quotaService,
-        IPopularityScoringService popularityService)
+        IPopularityScoringService popularityService,
+        IYouTubeIntegrationService youtubeService)
     {
         _mediaRepository = mediaRepository;
         _quotaService = quotaService;
         _popularityService = popularityService;
+        _youtubeService = youtubeService;
     }
 
     private long? GetCurrentUserId()
@@ -205,10 +208,8 @@ public class MediaController : ControllerBase
 
         if (isYouTube && !string.IsNullOrEmpty(ytId))
         {
-            var (ytTitle, ytChannel, ytThumb) = await TelegramBotAppService.FetchYouTubeOEmbedAsync(ytId);
-            if (string.IsNullOrWhiteSpace(resolvedTitle)) resolvedTitle = ytTitle;
-            if (string.IsNullOrWhiteSpace(resolvedThumb)) resolvedThumb = ytThumb;
-            resolvedChannel = ytChannel;
+            var media = await _youtubeService.GetOrCreateMediaFromYouTubeAsync(ytId, request.Title, request.PlaylistId);
+            return Ok(media);
         }
         else if (currentUserId.HasValue && currentUserId.Value > 0)
         {

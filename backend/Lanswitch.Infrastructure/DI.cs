@@ -38,6 +38,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IPopularityScoringService, PopularityScoringService>();
         services.AddScoped<IHybridSearchService, HybridSearchService>();
         services.AddScoped<ITelegramBotAppService, TelegramBotAppService>();
+        services.AddScoped<IYouTubeIntegrationService, YouTubeIntegrationService>();
 
         return services;
     }

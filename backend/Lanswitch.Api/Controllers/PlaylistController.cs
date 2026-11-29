@@ -18,11 +18,16 @@ public class PlaylistController : ControllerBase
 {
     private readonly AppDbContext _db;
     private readonly IPopularityScoringService _popularityService;
+    private readonly IYouTubeIntegrationService _youtubeService;
 
-    public PlaylistController(AppDbContext db, IPopularityScoringService popularityService)
+    public PlaylistController(
+        AppDbContext db, 
+        IPopularityScoringService popularityService,
+        IYouTubeIntegrationService youtubeService)
     {
         _db = db;
         _popularityService = popularityService;
+        _youtubeService = youtubeService;
     }
 
     private long? GetCurrentUserId()
@@ -216,34 +221,18 @@ public class PlaylistController : ControllerBase
         // If the user passed a YouTube URL directly, auto-create or find the unowned YouTube Media!
         if (targetMediaId <= 0 && !string.IsNullOrWhiteSpace(req.YouTubeUrl))
         {
-            var ytId = TelegramBotAppService.ExtractYouTubeVideoId(req.YouTubeUrl);
+            var ytId = _youtubeService.ExtractVideoId(req.YouTubeUrl);
             if (string.IsNullOrEmpty(ytId))
                 return BadRequest(new { message = "Yaroqsiz YouTube havola." });
 
-            var existingMedia = await _db.Medias.FirstOrDefaultAsync(m => m.YouTubeVideoId == ytId);
-            if (existingMedia == null)
+            var ytMedia = await _youtubeService.GetOrCreateMediaFromYouTubeAsync(ytId, req.CustomTitle, playlist.Id);
+            return Ok(new
             {
-                var (ytTitle, ytChannel, ytThumb) = await TelegramBotAppService.FetchYouTubeOEmbedAsync(ytId);
-                existingMedia = new Media
-                {
-                    Title = !string.IsNullOrWhiteSpace(req.CustomTitle) ? req.CustomTitle : ytTitle,
-                    Description = $"YouTube video ({ytChannel})",
-                    SourceType = "YouTube",
-                    CreatorUserId = null, // Never owned by any user
-                    YouTubeVideoId = ytId,
-                    YouTubeChannelName = ytChannel,
-                    VideoUrl = $"https://www.youtube.com/watch?v={ytId}",
-                    ThumbnailUrl = ytThumb,
-                    LanguageId = playlist.LanguageId,
-                    Level = playlist.Level ?? "B1",
-                    IsPublished = true,
-                    EmbeddingStatus = "Pending"
-                };
-                _db.Medias.Add(existingMedia);
-                await _db.SaveChangesAsync();
-                await _popularityService.EnqueueMediaEmbeddingJobsAsync(existingMedia.Id, false);
-            }
-            targetMediaId = existingMedia.Id;
+                message = "Video to'plamga muvaffaqiyatli qo'shildi",
+                mediaId = ytMedia.Id,
+                token = ytMedia.Token,
+                title = ytMedia.Title
+            });
         }
 
         if (targetMediaId <= 0 || !await _db.Medias.AnyAsync(m => m.Id == targetMediaId))

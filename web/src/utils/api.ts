@@ -130,6 +130,18 @@ export interface SearchResultItem {
   sceneMatches?: SearchSceneMatch[];
 }
 
+export interface YouTubeSearchItem {
+  id: string;
+  title: string;
+  channel: string;
+  durationFormatted?: string;
+  durationSeconds: number;
+  viewsText?: string;
+  thumbnailUrl: string;
+  existingToken?: string;
+  existingMediaId?: number;
+}
+
 export interface WordTranslationResult {
   word: string;
   translation: string;
@@ -467,6 +479,17 @@ export const api = {
 
   async getTrendingTags(): Promise<Tag[]> {
     return await request('/search/tags/trending');
+  },
+
+  async searchYouTube(q: string, limit = 25): Promise<YouTubeSearchItem[]> {
+    return await request(`/search/youtube?q=${encodeURIComponent(q)}&limit=${limit}`);
+  },
+
+  async importFromYouTube(urlOrId: string, customTitle?: string, playlistId?: number): Promise<MediaItem> {
+    return await request('/search/youtube/import', {
+      method: 'POST',
+      body: JSON.stringify({ urlOrId, customTitle, playlistId })
+    });
   },
 
   // Media AI Chat
