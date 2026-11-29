@@ -17,6 +17,7 @@ public class MatchedSubtitleSceneDto
 public class HybridSearchResultItemDto
 {
     public long MediaId { get; set; }
+    public string Token { get; set; } = null!;
     public string Title { get; set; } = null!;
     public string Description { get; set; } = null!;
     public string SourceType { get; set; } = "YouTube";

@@ -474,7 +474,52 @@ export const api = {
     if (params.page) query.set('page', params.page.toString());
     if (params.pageSize) query.set('pageSize', params.pageSize.toString());
 
-    return await request(`/search?${query.toString()}`);
+    const raw: any = await request(`/search?${query.toString()}`);
+    const rawList: any[] = Array.isArray(raw) ? raw : (raw.results || []);
+
+    const results: SearchResultItem[] = rawList.map((r: any) => {
+      if (r.media) return r;
+
+      const media: MediaItem = {
+        id: r.mediaId || r.id,
+        token: r.token,
+        title: r.title,
+        description: r.description,
+        sourceType: r.sourceType || 'YouTube',
+        creatorUserId: r.creatorUserId,
+        creatorName: r.creatorFullName || r.creatorName,
+        creatorAvatar: r.creatorAvatarUrl || r.creatorAvatar,
+        youtubeId: r.youTubeVideoId || r.youtubeId,
+        thumbnailUrl: r.thumbnailUrl || (r.youTubeVideoId ? `https://i.ytimg.com/vi/${r.youTubeVideoId}/hqdefault.jpg` : undefined),
+        level: r.level,
+        durationSeconds: r.durationSeconds,
+        durationalMinutes: r.durationalMinutes || (r.durationSeconds ? Math.round(r.durationSeconds / 60) : undefined),
+        viewsCount: r.viewsCount,
+        likesCount: r.likesCount,
+        tags: r.tags,
+        createdAt: r.createdAt || new Date().toISOString()
+      };
+
+      const matchType = (r.keywordScore > 0 && r.vectorScore > 0) ? 'Hybrid' : (r.keywordScore > 0 ? 'Keyword' : 'Vector');
+      const sceneMatches: SearchSceneMatch[] = r.matchedScene ? [{
+        subtitleId: r.matchedScene.chunkId,
+        timestampSeconds: r.matchedScene.startSeconds,
+        formattedTime: typeof r.matchedScene.startTime === 'string' ? r.matchedScene.startTime.substring(0, 8) : '00:00:00',
+        text: r.matchedScene.snippetText
+      }] : [];
+
+      return {
+        media,
+        score: r.finalSearchScore || r.score || 0,
+        matchType,
+        sceneMatches
+      };
+    });
+
+    return {
+      results,
+      totalCount: raw.totalCount || results.length
+    };
   },
 
   async getTrendingTags(): Promise<Tag[]> {

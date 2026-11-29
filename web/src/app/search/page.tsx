@@ -21,7 +21,8 @@ function SearchContent() {
   const initialQuery = searchParams.get('q') || '';
 
   const [query, setQuery] = useState(initialQuery);
-  const [activeTab, setActiveTab] = useState<'system' | 'youtube'>('system');
+  const initialTab = (searchParams.get('type') === 'youtube' || searchParams.get('tab') === 'youtube' || searchParams.get('source') === 'youtube') ? 'youtube' : 'system';
+  const [activeTab, setActiveTab] = useState<'system' | 'youtube'>(initialTab);
   const [level, setLevel] = useState<string>('');
   const [tag, setTag] = useState<string>('');
   const [useVector, setUseVector] = useState(true);

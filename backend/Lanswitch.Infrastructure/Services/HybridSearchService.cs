@@ -230,6 +230,7 @@ public class HybridSearchService : IHybridSearchService
         return new HybridSearchResultItemDto
         {
             MediaId = m.Id,
+            Token = m.Token,
             Title = m.Title,
             Description = m.Description,
             SourceType = m.SourceType,
