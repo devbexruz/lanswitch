@@ -3,11 +3,13 @@
 **/obj/
 backend/publish/
 publish_release/
+publish_api/
 dist/
 dist-ssr/
 node_modules/
 .next/
 web/.next/
+*.tsbuildinfo
 
 # Configuration & Secrets (Tokens, Passwords, Keys)
 **/appsettings.json

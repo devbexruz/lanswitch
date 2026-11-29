@@ -82,6 +82,11 @@ export function PlayerContent() {
   const [isUserBrowsingSubs, setIsUserBrowsingSubs] = useState(false);
   const browsingTimerRef = useRef<any>(null);
 
+  // Fullscreen and right-side subtitle drawer state (v1.0 style)
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isFullscreenDrawerOpen, setIsFullscreenDrawerOpen] = useState(true);
+  const [initialStartSec, setInitialStartSec] = useState<number>(0);
+
   // Likes & Social state
   const [likesCount, setLikesCount] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
@@ -125,6 +130,36 @@ export function PlayerContent() {
   const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
   const activeTranscriptItemRef = useRef<HTMLDivElement | null>(null);
 
+  // Fullscreen change listener
+  useEffect(() => {
+    const handleFullscreenChange = () => {
+      const isFs = Boolean(
+        document.fullscreenElement &&
+        (document.fullscreenElement === playerContainerRef.current || playerContainerRef.current?.contains(document.fullscreenElement))
+      );
+      setIsFullscreen(isFs);
+      if (isFs) {
+        setIsFullscreenDrawerOpen(true);
+      }
+    };
+
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+    document.addEventListener('webkitfullscreenchange', handleFullscreenChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      document.removeEventListener('webkitfullscreenchange', handleFullscreenChange);
+    };
+  }, []);
+
+  const toggleFullscreen = () => {
+    if (!playerContainerRef.current) return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    } else {
+      playerContainerRef.current.requestFullscreen().catch(() => {});
+    }
+  };
+
   // Load Media details, subtitles, and chat history
   useEffect(() => {
     if (mediaId) {
@@ -144,6 +179,16 @@ export function PlayerContent() {
       if (m.durationalMinutes) {
         setDuration(m.durationalMinutes * 60);
       }
+
+      // Check watch history to resume playback
+      try {
+        const prog = await api.getMediaProgress(m.id);
+        if (prog && prog.currentTimeSeconds > 3) {
+          const startSec = Math.floor(prog.currentTimeSeconds);
+          setInitialStartSec(startSec);
+          setCurrentTime(startSec);
+        }
+      } catch {}
 
       // If media belongs to a serial, tutorial or playlist, fetch full playlist items
       if (m.playlists && m.playlists.length > 0) {
@@ -178,7 +223,9 @@ export function PlayerContent() {
       setIsSubtitlesLoading(true);
       const subs = await api.getSubtitles(id);
       if (subs && subs.length > 0) {
-        setSubtitles(subs);
+        // Strictly sort by startTimeSeconds ascending so dialogues are ordered chronologically
+        const sorted = [...subs].sort((a, b) => a.startTimeSeconds - b.startTimeSeconds);
+        setSubtitles(sorted);
         setIsSubtitlesLoading(false);
       } else {
         setSubtitles([]);
@@ -253,28 +300,32 @@ export function PlayerContent() {
   // Current focused subtitle for analysis
   const currentSub = subtitles[selectedSubtitleIndex] || (subtitles.length > 0 ? subtitles[0] : null);
 
-  // Extract concise translation & grammar summary from pre-generated aiAnalysis
+  // Extract concise translation & grammar summary from pre-generated aiAnalysis or sentenceTranslations cache
   const summaryData = useMemo(() => {
     if (!currentSub) {
       return { translation: null, grammarNote: null, fullAnalysis: null };
     }
 
+    const cachedTranslation = (currentSub.id && sentenceTranslations[currentSub.id]) || currentSub.translation || null;
+
     if (!currentSub.gaps || currentSub.gaps.length === 0) {
-      return { translation: currentSub.translation || null, grammarNote: null, fullAnalysis: null };
+      return { translation: cachedTranslation, grammarNote: null, fullAnalysis: null };
     }
 
     const firstGap = currentSub.gaps[0];
     const raw = firstGap.aiAnalysis || '';
     if (!raw.trim()) {
-      return { translation: currentSub.translation || null, grammarNote: null, fullAnalysis: null };
+      return { translation: cachedTranslation, grammarNote: null, fullAnalysis: null };
     }
 
     // Extract translation
-    const cachedTranslation = currentSub ? sentenceTranslations[currentSub.id] : null;
-    const transMatch = raw.match(/Tarjima:\s*["“]?([^"”\n]+)["”]?/i) 
-      || raw.match(/["“]([^"”]+)["”]\s+degan\s+ma'noni/i)
-      || raw.match(/["“]([^"”]+)["”]/);
-    const translation = cachedTranslation || (transMatch ? transMatch[1].trim() : (currentSub.translation || null));
+    let translation = cachedTranslation;
+    if (!translation) {
+      const transMatch = raw.match(/Tarjima:\s*["“]?([^"”\n]+)["”]?/i) 
+        || raw.match(/["“]([^"”]+)["”]\s+degan\s+ma'noni/i)
+        || raw.match(/["“]([^"”]+)["”]/);
+      translation = transMatch ? transMatch[1].trim() : (currentSub.translation || null);
+    }
 
     // Extract grammar note
     const grammarMatch = raw.match(/Grammatik\s+tahlil:\s*([\s\S]+?)(?=\n\n|$)/i);
@@ -364,7 +415,8 @@ export function PlayerContent() {
                 cc_load_policy: 0,
                 iv_load_policy: 3,
                 rel: 0,
-                playsinline: 1
+                playsinline: 1,
+                autoplay: 1
               },
               events: {
                 onReady: (event: any) => {
@@ -373,6 +425,10 @@ export function PlayerContent() {
                     event.target.unloadModule('captions');
                     event.target.setOption('captions', 'track', {});
                     event.target.setOption('cc', 'track', {});
+                    if (initialStartSec > 0) {
+                      event.target.seekTo(initialStartSec, true);
+                    }
+                    event.target.playVideo();
                   } catch (e) {}
                 },
                 onStateChange: (event: any) => {
@@ -460,20 +516,21 @@ export function PlayerContent() {
       } catch {}
       ytPlayerRef.current = null;
     };
-  }, [media?.youtubeId]);
+  }, [media?.youtubeId, initialStartSec]);
 
-  // Periodic Watch History save
+  // Periodic Watch History save (saves to localStorage & backend every 6s)
   useEffect(() => {
-    if (!mediaId || currentTime <= 3) return;
+    const targetMediaId = media?.id || (mediaId && !isNaN(Number(mediaId)) ? Number(mediaId) : null);
+    if (!targetMediaId || currentTime <= 2) return;
     const timer = setTimeout(() => {
       api.saveWatchHistory({
-        mediaId: Number(mediaId),
+        mediaId: targetMediaId,
         lastPositionSeconds: Math.floor(currentTime)
       }).catch(() => {});
-    }, 8000);
+    }, 6000);
 
     return () => clearTimeout(timer);
-  }, [currentTime, mediaId]);
+  }, [currentTime, media?.id, mediaId]);
 
   // Video seeking helper (Works for YouTube and HTML5 Video)
   const seekTo = (seconds: number) => {
@@ -817,13 +874,13 @@ export function PlayerContent() {
           {/* Video Container with Overlaid Subtitles */}
           <div 
             ref={playerContainerRef}
-            className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-200/40 dark:border-slate-800 flex flex-col justify-center items-center"
+            className={`relative w-full ${isFullscreen ? 'h-full' : 'aspect-video rounded-3xl'} overflow-hidden bg-black shadow-2xl border border-slate-200/40 dark:border-slate-800 flex flex-col justify-center items-center`}
           >
             {media?.sourceType === 'YouTube' && media?.youtubeId ? (
               <iframe
                 ref={iframeRef}
                 id="youtube-player-iframe"
-                src={`https://www.youtube-nocookie.com/embed/${media.youtubeId}?enablejsapi=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&rel=0&playsinline=1&cc_load_policy=0&iv_load_policy=3&controls=1&hl=en`}
+                src={`https://www.youtube-nocookie.com/embed/${media.youtubeId}?enablejsapi=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&rel=0&playsinline=1&autoplay=1&mute=0&cc_load_policy=0&iv_load_policy=3&controls=1&hl=en${initialStartSec > 0 ? `&start=${initialStartSec}` : ''}`}
                 className="w-full h-full border-0"
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
@@ -833,11 +890,18 @@ export function PlayerContent() {
                 ref={videoRef}
                 src={media.videoUrl}
                 className="w-full h-full object-contain"
+                autoPlay
+                playsInline
+                onLoadedMetadata={(e) => {
+                  setDuration(e.currentTarget.duration);
+                  if (initialStartSec > 0) {
+                    e.currentTarget.currentTime = initialStartSec;
+                  }
+                  e.currentTarget.play().catch(() => {});
+                }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
                 onPlay={() => setIsPlaying(true)}
                 onPause={() => setIsPlaying(false)}
-                playsInline
               />
             ) : (
               <div className="text-center text-slate-400 p-8 space-y-2">
@@ -846,35 +910,199 @@ export function PlayerContent() {
               </div>
             )}
 
-            {/* Floating Interactive Subtitle Overlay on Video */}
-            {showSubtitlesOnVideo && activeSub && (
-              <div className="absolute bottom-4 inset-x-3 sm:inset-x-8 max-w-2xl mx-auto bg-black/85 backdrop-blur-md rounded-2xl px-4 py-3 border border-white/10 shadow-2xl z-20 flex items-center justify-between gap-3 animate-fadeIn">
-                <div className="flex-1 text-center sm:text-left text-sm sm:text-base font-bold text-white leading-relaxed">
-                  {activeSub.text.split(' ').map((word, i) => (
-                    <span
-                      key={i}
-                      onClick={() => setSelectedWord(word)}
-                      className="cursor-pointer hover:text-amber-300 hover:underline transition-colors px-0.5 inline-block"
-                      title="Tarjimasi va talaffuzi uchun bosing"
-                    >
-                      {word}{' '}
-                    </span>
-                  ))}
-                </div>
+            {/* Fullscreen Floating Controls (Top Right) */}
+            {isFullscreen && (
+              <div className="absolute top-4 right-4 z-40 flex items-center gap-2 pointer-events-auto">
+                <button
+                  onClick={() => setIsFullscreenDrawerOpen(!isFullscreenDrawerOpen)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition backdrop-blur-md border ${
+                    isFullscreenDrawerOpen
+                      ? 'bg-blue-600 text-white border-blue-500 shadow-lg'
+                      : 'bg-black/70 hover:bg-black/90 text-white border-white/20'
+                  }`}
+                  title="Subtitrlar panelini ochish/yopish"
+                >
+                  <Subtitles className="w-3.5 h-3.5" />
+                  <span>{isFullscreenDrawerOpen ? "Subtitrni yopish" : "Subtitr & Tahlil"}</span>
+                </button>
 
                 <button
-                  onClick={() => handleOpenAiTutor(activeSubtitleIndex)}
-                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md transition transform hover:scale-105"
-                  title="AI bilan gap tahlili"
+                  onClick={toggleFullscreen}
+                  className="p-2 rounded-full bg-black/70 hover:bg-black/90 text-white border border-white/20 transition shadow-lg"
+                  title="To'liq ekrandan chiqish"
                 >
-                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                  <span>AI Tahlil</span>
+                  <X className="w-4 h-4" />
                 </button>
               </div>
             )}
+
+            {/* Floating Interactive Subtitle Overlay on Video (Compact Bottom Bar) */}
+            {showSubtitlesOnVideo && activeSub && (!isFullscreen || !isFullscreenDrawerOpen) && (
+              <div className="absolute bottom-4 sm:bottom-6 inset-x-3 sm:inset-x-8 max-w-xl sm:max-w-2xl mx-auto z-30 pointer-events-none flex justify-center animate-fadeIn">
+                <div className="pointer-events-auto bg-black/85 backdrop-blur-md rounded-xl px-4 py-2 border border-white/10 shadow-2xl flex items-center justify-between gap-3 max-w-full">
+                  <div className="flex-1 text-center text-xs sm:text-sm md:text-base font-semibold text-white leading-relaxed line-clamp-2">
+                    {activeSub.text.split(' ').map((word, i) => (
+                      <span
+                        key={i}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedWord(word);
+                        }}
+                        className="cursor-pointer hover:text-amber-300 hover:underline transition-colors px-0.5 inline-block"
+                        title="Tarjimasi va talaffuzi uchun bosing"
+                      >
+                        {word}{' '}
+                      </span>
+                    ))}
+                  </div>
+
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (isFullscreen) {
+                        setIsFullscreenDrawerOpen(true);
+                      } else {
+                        handleOpenAiTutor(activeSubtitleIndex);
+                      }
+                    }}
+                    className="shrink-0 flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-[11px] font-bold shadow-md transition"
+                    title="AI bilan gap tahlili"
+                  >
+                    <Sparkles className="w-3 h-3 text-amber-300" />
+                    <span className="hidden sm:inline">AI Tahlil</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Sliding Subtitle Drawer on Right in Fullscreen (v1.0 style) */}
+            {isFullscreen && isFullscreenDrawerOpen && (
+              <div className="absolute top-0 right-0 bottom-0 w-80 sm:w-96 bg-slate-950/95 backdrop-blur-2xl border-l border-white/10 z-40 flex flex-col p-4 text-white shadow-2xl pointer-events-auto animate-fadeIn">
+                {/* Drawer Header */}
+                <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-3 shrink-0">
+                  <div className="flex items-center gap-2">
+                    <Subtitles className="w-4 h-4 text-blue-400" />
+                    <span className="font-bold text-sm">Subtitr & Tahlil</span>
+                    <span className="text-[10px] bg-blue-600/40 text-blue-300 px-2 py-0.5 rounded-full font-mono">
+                      {currentSub ? `${selectedSubtitleIndex + 1}/${subtitles.length}` : '0/0'}
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => setIsFullscreenDrawerOpen(false)}
+                    className="p-1 rounded-full text-slate-400 hover:text-white hover:bg-white/10 transition"
+                    title="Yopish"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Drawer Body */}
+                <div className="flex-1 overflow-y-auto space-y-3 no-scrollbar pr-0.5">
+                  {/* Current Subtitle Box */}
+                  <div className="p-3 bg-white/5 rounded-xl border border-white/10 space-y-2">
+                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                      <span>Joriy Gap (so'zni bosing)</span>
+                      {currentSub && (
+                        <span className="font-mono text-blue-400">{formatSecondsToMMSS(currentSub.startTimeSeconds)}</span>
+                      )}
+                    </div>
+
+                    <p className="text-xs sm:text-sm font-semibold leading-relaxed">
+                      {currentSub ? (
+                        currentSub.text.split(' ').map((w, idx) => (
+                          <span
+                            key={idx}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedWord(w);
+                            }}
+                            className="cursor-pointer hover:text-amber-300 hover:underline transition-colors px-0.5 inline-block"
+                            title="Tarjima uchun bosing"
+                          >
+                            {w}{' '}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-400 italic">Subtitr mavjud emas</span>
+                      )}
+                    </p>
+
+                    {/* Uzbek Translation */}
+                    {(summaryData.translation || isTranslatingSub) && (
+                      <div className="pt-2 border-t border-white/10 space-y-1">
+                        <div className="flex items-center justify-between text-[11px] font-bold text-emerald-400">
+                          <span>🇺🇿 O'zbekcha Tarjima</span>
+                          <span className="text-[9px] bg-emerald-500/20 text-emerald-300 px-1.5 py-0.5 rounded font-black">BEPUL</span>
+                        </div>
+                        {isTranslatingSub ? (
+                          <span className="text-xs text-slate-400 italic animate-pulse">Tarjima qilinmoqda...</span>
+                        ) : (
+                          <p className="text-xs text-emerald-200 font-medium">«{summaryData.translation}»</p>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Grammar note if available */}
+                    {summaryData.grammarNote && (
+                      <div className="pt-2 border-t border-white/10 text-[11px] text-slate-300">
+                        <span className="text-amber-400 font-bold block mb-0.5">Grammatika:</span>
+                        <p className="line-clamp-4">{summaryData.grammarNote}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* All Dialogues List */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-bold text-slate-400">
+                      <span>Barcha dialoglar ({subtitles.length}):</span>
+                      <span className="text-[10px] text-emerald-400">✓ Bepul</span>
+                    </div>
+
+                    <div className="space-y-1 max-h-[340px] overflow-y-auto no-scrollbar">
+                      {subtitles.map((sub, idx) => {
+                        const isActive = activeSubtitleIndex === idx;
+                        const isSelected = selectedSubtitleIndex === idx;
+
+                        return (
+                          <div
+                            key={sub.id}
+                            onClick={() => {
+                              handleSelectSubtitle(idx);
+                              seekTo(sub.startTimeSeconds);
+                            }}
+                            className={`p-2 rounded-xl text-xs transition cursor-pointer flex items-start gap-2 ${
+                              isActive
+                                ? 'bg-blue-600/30 border-l-2 border-blue-400 text-white font-semibold'
+                                : isSelected
+                                ? 'bg-white/10 text-white'
+                                : 'bg-white/5 hover:bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            <span className="font-mono text-[10px] text-blue-400 shrink-0 mt-0.5">
+                              {formatSecondsToMMSS(sub.startTimeSeconds)}
+                            </span>
+                            <div className="flex-1 min-w-0">
+                              <p className="line-clamp-2">{sub.text}</p>
+                              {(sub.translation || sentenceTranslations[sub.id]) && (
+                                <p className="text-[10px] text-emerald-400 truncate mt-0.5">
+                                  {sub.translation || sentenceTranslations[sub.id]}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Word Translation Popup mounted inside fullscreen element */}
+            <WordPopup word={selectedWord} onClose={() => setSelectedWord(null)} />
           </div>
 
-          {/* Player Quick Controls Toolbar (Seek 10s, Speed, Subtitle Toggle) */}
+          {/* Player Quick Controls Toolbar (Seek 10s, Speed, Subtitle Toggle, Fullscreen) */}
           <div className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shadow-xs">
             {/* Play/Pause & Seek Buttons */}
             <div className="flex items-center gap-2">
@@ -909,7 +1137,7 @@ export function PlayerContent() {
               </span>
             </div>
 
-            {/* Right: Subtitle switch & Speed pills */}
+            {/* Right: Subtitle switch & Speed pills & Fullscreen */}
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setShowSubtitlesOnVideo(!showSubtitlesOnVideo)}
@@ -940,6 +1168,16 @@ export function PlayerContent() {
                   </button>
                 ))}
               </div>
+
+              {/* Fullscreen Button */}
+              <button
+                onClick={toggleFullscreen}
+                className="flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition"
+                title="To'liq ekran (Fullscreen)"
+              >
+                <Maximize2 className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">To'liq ekran</span>
+              </button>
             </div>
           </div>
 
@@ -1646,8 +1884,6 @@ export function PlayerContent() {
         </div>
       )}
 
-      {/* Word Popup Tooltip */}
-      <WordPopup word={selectedWord} onClose={() => setSelectedWord(null)} />
 
       {/* Add To Playlist Modal */}
       {media && (

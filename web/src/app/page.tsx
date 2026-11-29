@@ -27,6 +27,9 @@ export default function HomePage() {
   // Add to playlist modal state
   const [playlistMediaId, setPlaylistMediaId] = useState<number | null>(null);
 
+  // Watch progress map (mediaId -> percentage / seconds)
+  const [watchProgressMap, setWatchProgressMap] = useState<Record<number, number>>({});
+
   useEffect(() => {
     loadTrendingTags();
   }, []);
@@ -34,6 +37,41 @@ export default function HomePage() {
   useEffect(() => {
     loadVideos();
   }, [selectedTag, selectedLevel]);
+
+  // Load watch progress from localStorage & API
+  useEffect(() => {
+    const progressMap: Record<number, number> = {};
+    if (typeof window !== 'undefined') {
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i);
+          if (key && key.startsWith('lanswitch_progress_')) {
+            const mid = parseInt(key.replace('lanswitch_progress_', ''), 10);
+            const val = parseInt(localStorage.getItem(key) || '0', 10);
+            if (mid && val > 0) {
+              const matchedVideo = videos.find(v => v.id === mid);
+              const durSec = matchedVideo ? ((matchedVideo.durationSeconds || (matchedVideo.durationalMinutes ? matchedVideo.durationalMinutes * 60 : 0)) || 0) : 0;
+              const pct = durSec > 0 ? Math.min(100, Math.round((val / durSec) * 100)) : (val > 100 ? 50 : val);
+              progressMap[mid] = pct;
+            }
+          }
+        }
+      } catch {}
+    }
+
+    api.getWatchHistory().then(res => {
+      if (res?.items && Array.isArray(res.items)) {
+        res.items.forEach((it: any) => {
+          if (it.mediaId && it.progressPercentage > 0) {
+            progressMap[it.mediaId] = it.progressPercentage;
+          }
+        });
+      }
+      setWatchProgressMap({ ...progressMap });
+    }).catch(() => {
+      setWatchProgressMap({ ...progressMap });
+    });
+  }, [videos]);
 
   const loadTrendingTags = async () => {
     try {
@@ -120,24 +158,24 @@ export default function HomePage() {
       {/* =========================================================================
           Main Feed Video Grid
           ========================================================================= */}
-      <div className="p-3 sm:p-6">
+      <div className="p-3 sm:p-5">
         {isLoading ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-7">
-            {Array.from({ length: 10 }).map((_, idx) => (
-              <div key={idx} className="space-y-3 animate-pulse">
-                <div className="w-full aspect-video rounded-2xl bg-slate-200 dark:bg-slate-800" />
-                <div className="flex gap-3">
-                  <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
-                  <div className="flex-1 space-y-2">
-                    <div className="h-4 bg-slate-200 dark:bg-slate-800 rounded-md w-4/5" />
-                    <div className="h-3 bg-slate-200 dark:bg-slate-800 rounded-md w-1/2" />
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-4 min-[1920px]:grid-cols-5 gap-x-4 gap-y-6">
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <div key={idx} className="space-y-2.5 animate-pulse">
+                <div className="w-full aspect-video rounded-xl bg-slate-200 dark:bg-slate-800" />
+                <div className="flex gap-2.5">
+                  <div className="w-7 h-7 rounded-full bg-slate-200 dark:bg-slate-800 shrink-0" />
+                  <div className="flex-1 space-y-1.5">
+                    <div className="h-3.5 bg-slate-200 dark:bg-slate-800 rounded-md w-4/5" />
+                    <div className="h-2.5 bg-slate-200 dark:bg-slate-800 rounded-md w-1/2" />
                   </div>
                 </div>
               </div>
             ))}
           </div>
         ) : videos.length === 0 ? (
-          <div className="text-center py-20 px-4 bg-slate-50 dark:bg-slate-900/60 rounded-3xl border border-slate-200/80 dark:border-slate-800 max-w-lg mx-auto">
+          <div className="text-center py-20 px-4 bg-slate-50 dark:bg-slate-900/60 rounded-2xl border border-slate-200/80 dark:border-slate-800 max-w-lg mx-auto">
             <div className="w-14 h-14 rounded-2xl bg-red-100 dark:bg-red-950/40 text-red-600 flex items-center justify-center mx-auto mb-4">
               <Film className="w-7 h-7" />
             </div>
@@ -147,7 +185,7 @@ export default function HomePage() {
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-x-4 gap-y-7">
+          <div className="grid grid-cols-1 min-[480px]:grid-cols-2 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 2xl:grid-cols-4 min-[1920px]:grid-cols-5 gap-x-4 gap-y-6">
             {videos.map((v) => {
               const isYoutube = v.sourceType === 'YouTube' || Boolean(v.youtubeId);
               const thumbUrl = v.thumbnailUrl || (v.youtubeId ? `https://i.ytimg.com/vi/${v.youtubeId}/hqdefault.jpg` : '/placeholder_video.png');
@@ -158,7 +196,7 @@ export default function HomePage() {
                   className="group flex flex-col cursor-pointer transition-transform duration-200"
                 >
                   {/* Thumbnail Card */}
-                  <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-xs">
+                  <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-slate-900 shadow-xs">
                     <Link href={`/video/${v.token || v.id}`} className="block w-full h-full">
                       <img 
                         src={thumbUrl} 
@@ -167,14 +205,14 @@ export default function HomePage() {
                         loading="lazy"
                       />
                       <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                        <div className="w-11 h-11 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg transform group-hover:scale-110 transition">
-                          <Play className="w-5 h-5 ml-0.5 fill-current" />
+                        <div className="w-10 h-10 rounded-full bg-red-600 text-white flex items-center justify-center shadow-lg transform group-hover:scale-110 transition">
+                          <Play className="w-4 h-4 ml-0.5 fill-current" />
                         </div>
                       </div>
                     </Link>
 
                     {/* Duration badge */}
-                    <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md bg-black/85 backdrop-blur-xs text-white text-[11px] font-bold tracking-tight">
+                    <div className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/85 backdrop-blur-xs text-white text-[10px] font-bold tracking-tight">
                       {formatDuration(v.durationalMinutes)}
                     </div>
 
@@ -184,7 +222,7 @@ export default function HomePage() {
                       {(() => {
                         const status = getMediaStatus(v);
                         return (
-                          <span className={`flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold shadow-sm ${status.badgeClass}`}>
+                          <span className={`flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold shadow-sm ${status.badgeClass}`}>
                             <span>{status.icon}</span>
                             <span>{status.label}</span>
                           </span>
@@ -193,18 +231,17 @@ export default function HomePage() {
 
                       {/* Small subtle source indicator if YouTube */}
                       {isYoutube && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/60 backdrop-blur-xs text-white text-[10px] flex items-center" title="YouTube video">
+                        <span className="px-1 py-0.5 rounded bg-black/60 backdrop-blur-xs text-white text-[9px] flex items-center" title="YouTube video">
                           <YouTubeIcon className="w-2.5 h-2.5 fill-red-500" />
                         </span>
                       )}
 
                       {v.level && (
-                        <span className="px-1.5 py-0.5 rounded-md bg-black/75 backdrop-blur-xs text-amber-300 text-[10px] font-black uppercase">
+                        <span className="px-1.5 py-0.5 rounded bg-black/75 backdrop-blur-xs text-amber-300 text-[9px] font-black uppercase">
                           {v.level}
                         </span>
                       )}
                     </div>
-
 
                     {/* Add to playlist quick button */}
                     <button
@@ -212,25 +249,35 @@ export default function HomePage() {
                         e.stopPropagation();
                         setPlaylistMediaId(v.id);
                       }}
-                      className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/70 backdrop-blur-xs text-white flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-blue-600 transition shadow-md"
+                      className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/70 backdrop-blur-xs text-white flex items-center justify-center opacity-0 group-hover:opacity-100 hover:bg-blue-600 transition shadow-md"
                       title="Pleylistga qo'shish"
                     >
-                      <Plus className="w-4 h-4" />
+                      <Plus className="w-3.5 h-3.5" />
                     </button>
+
+                    {/* Watch progress bar (YouTube style in brand blue/purple) */}
+                    {watchProgressMap[v.id] > 0 && (
+                      <div className="absolute bottom-0 inset-x-0 h-1 bg-black/60 overflow-hidden z-10">
+                        <div 
+                          className="h-full bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 rounded-r-full"
+                          style={{ width: `${Math.min(100, Math.max(3, watchProgressMap[v.id]))}%` }}
+                        />
+                      </div>
+                    )}
                   </div>
 
-                  {/* Video Meta Info */}
-                  <div className="flex gap-2.5 mt-2.5">
+                  {/* Video Meta Info (compact details under card) */}
+                  <div className="flex gap-2.5 mt-2">
                     {/* Avatar */}
                     <div className="shrink-0 mt-0.5">
                       {isYoutube ? (
-                        <div className="w-8 h-8 rounded-full bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center border border-red-200 dark:border-red-900/50">
-                          <YouTubeIcon className="w-4 h-4 fill-current" />
+                        <div className="w-7 h-7 rounded-full bg-red-50 dark:bg-red-950/40 text-red-600 flex items-center justify-center border border-red-200 dark:border-red-900/50">
+                          <YouTubeIcon className="w-3.5 h-3.5 fill-current" />
                         </div>
                       ) : (
                         <Link 
                           href={v.creatorUserId ? `/profile?id=${v.creatorUserId}` : '#'}
-                          className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center overflow-hidden text-xs"
+                          className="w-7 h-7 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center overflow-hidden text-[11px]"
                         >
                           {v.creatorAvatar ? (
                             <img src={v.creatorAvatar} alt={v.creatorName || ''} className="w-full h-full object-cover" />
@@ -244,12 +291,12 @@ export default function HomePage() {
                     {/* Text Details */}
                     <div className="flex-1 min-w-0">
                       <Link href={`/video/${v.token || v.id}`}>
-                        <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white line-clamp-2 leading-snug group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
+                        <h4 className="font-semibold text-[13px] text-slate-900 dark:text-white line-clamp-2 leading-snug group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
                           {v.title}
                         </h4>
                       </Link>
 
-                      <div className="mt-1 flex items-center text-xs text-slate-500 dark:text-slate-400 font-medium truncate">
+                      <div className="mt-0.5 flex items-center text-[11px] text-slate-500 dark:text-slate-400 font-medium truncate">
                         {isYoutube ? (
                           <span>YouTube Channel</span>
                         ) : (
@@ -262,7 +309,7 @@ export default function HomePage() {
                         )}
                       </div>
 
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400 font-normal mt-0.5">
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-normal mt-0.5">
                         <span>{v.viewsCount || 0} ko'rildi</span>
                         <span>•</span>
                         <span>{v.likesCount || 0} like</span>
@@ -270,7 +317,7 @@ export default function HomePage() {
 
                       {/* Tags */}
                       {v.tags && v.tags.length > 0 && (
-                        <div className="flex flex-wrap gap-1 mt-1.5">
+                        <div className="flex flex-wrap gap-1 mt-1">
                           {v.tags.slice(0, 2).map((t, i) => (
                             <span 
                               key={i} 

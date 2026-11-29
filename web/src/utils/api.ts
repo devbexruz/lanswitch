@@ -639,14 +639,56 @@ export const api = {
     lastPositionSeconds: number;
     isCompleted?: boolean;
   }): Promise<void> {
-    return await request('/watchhistory', {
-      method: 'POST',
-      body: JSON.stringify(payload)
-    });
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`lanswitch_progress_${payload.mediaId}`, String(payload.lastPositionSeconds));
+      }
+      return await request('/watchhistory', {
+        method: 'POST',
+        body: JSON.stringify({
+          mediaId: payload.mediaId,
+          lastPositionSeconds: payload.lastPositionSeconds,
+          currentTimeSeconds: payload.lastPositionSeconds,
+          isCompleted: payload.isCompleted
+        })
+      });
+    } catch {}
   },
 
-  async getWatchHistory(): Promise<{ items: MediaItem[] }> {
-    return await request('/watchhistory');
+  async getMediaProgress(mediaId: number | string): Promise<{
+    currentTimeSeconds: number;
+    progressPercentage: number;
+    isCompleted?: boolean;
+    durationSeconds?: number;
+  }> {
+    try {
+      const localVal = this.getLocalProgress(mediaId);
+      const res = await request<any>(`/watchhistory/media/${mediaId}`);
+      if (res && typeof res.currentTimeSeconds === 'number' && res.currentTimeSeconds > 0) {
+        return res;
+      }
+      return { currentTimeSeconds: localVal, progressPercentage: 0 };
+    } catch {
+      return { currentTimeSeconds: this.getLocalProgress(mediaId), progressPercentage: 0 };
+    }
+  },
+
+  getLocalProgress(mediaId: number | string): number {
+    if (typeof window === 'undefined') return 0;
+    try {
+      const val = localStorage.getItem(`lanswitch_progress_${mediaId}`);
+      return val ? parseInt(val, 10) || 0 : 0;
+    } catch {
+      return 0;
+    }
+  },
+
+  async getWatchHistory(): Promise<{ items: any[] }> {
+    try {
+      return await request('/watchhistory');
+    } catch {
+      return { items: [] };
+    }
   },
 
   // Upload

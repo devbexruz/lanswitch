@@ -179,6 +179,119 @@ public class WatchHistoryController : ControllerBase
         return Ok();
     }
 
+    [HttpGet]
+    public async Task<IActionResult> GetAll()
+    {
+        long userId = 0;
+        var userIdString = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (long.TryParse(userIdString, out var parsedId))
+        {
+            userId = parsedId;
+        }
+
+        if (userId <= 0)
+        {
+            return Ok(new { items = Array.Empty<object>() });
+        }
+
+        var histories = await _context.WatchHistories
+            .AsNoTracking()
+            .Include(w => w.Media)
+            .Where(w => w.UserId == userId)
+            .OrderByDescending(w => w.LastWatchedAt)
+            .Take(40)
+            .ToListAsync();
+
+        var items = histories.Select(h =>
+        {
+            int duration = h.Media != null
+                ? (h.Media.DurationSeconds > 0 ? h.Media.DurationSeconds : (h.Media.DurationalMinutes ?? 0) * 60)
+                : 0;
+            int progress = duration > 0 ? (int)Math.Min(100, Math.Max(0, (h.CurrentTimeSeconds * 100.0) / duration)) : 0;
+            return new
+            {
+                h.Id,
+                h.MediaId,
+                h.CurrentTimeSeconds,
+                h.IsCompleted,
+                h.LastWatchedAt,
+                DurationSeconds = duration,
+                ProgressPercentage = progress,
+                Media = h.Media == null ? null : new
+                {
+                    h.Media.Id,
+                    h.Media.Title,
+                    h.Media.Token,
+                    h.Media.SourceType,
+                    h.Media.YouTubeVideoId,
+                    h.Media.YouTubeChannelName,
+                    h.Media.ThumbnailUrl,
+                    h.Media.IsFilm,
+                    h.Media.DurationalMinutes,
+                    h.Media.DurationSeconds,
+                    h.Media.Level,
+                    h.Media.LanguageId
+                }
+            };
+        });
+
+        return Ok(new { items });
+    }
+
+    [HttpGet("media/{mediaId}")]
+    public async Task<IActionResult> GetMediaProgress(long mediaId)
+    {
+        long userId = 0;
+        var userIdString = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+        if (long.TryParse(userIdString, out var parsedId))
+        {
+            userId = parsedId;
+        }
+
+        if (userId <= 0)
+        {
+            return Ok(new { currentTimeSeconds = 0, progressPercentage = 0, isCompleted = false });
+        }
+
+        var history = await _context.WatchHistories
+            .AsNoTracking()
+            .Include(w => w.Media)
+            .FirstOrDefaultAsync(w => w.UserId == userId && w.MediaId == mediaId);
+
+        if (history == null)
+        {
+            return Ok(new { currentTimeSeconds = 0, progressPercentage = 0, isCompleted = false });
+        }
+
+        int duration = history.Media != null
+            ? (history.Media.DurationSeconds > 0 ? history.Media.DurationSeconds : (history.Media.DurationalMinutes ?? 0) * 60)
+            : 0;
+        int progress = duration > 0 ? (int)Math.Min(100, Math.Max(0, (history.CurrentTimeSeconds * 100.0) / duration)) : 0;
+
+        return Ok(new
+        {
+            currentTimeSeconds = history.CurrentTimeSeconds,
+            isCompleted = history.IsCompleted,
+            durationSeconds = duration,
+            progressPercentage = progress,
+            lastWatchedAt = history.LastWatchedAt
+        });
+    }
+
+    [HttpPost]
+    [HttpPost("save")]
+    public async Task<IActionResult> SaveWatchProgress([FromBody] SaveWatchHistoryRequest request)
+    {
+        int pos = request.CurrentTimeSeconds ?? request.LastPositionSeconds ?? 0;
+        return await Heartbeat(new HeartbeatRequest
+        {
+            UserId = request.UserId ?? 0,
+            MediaId = request.MediaId,
+            CurrentTimeSeconds = pos,
+            IsCompleted = request.IsCompleted ?? false
+        });
+    }
+
     [HttpDelete("media/{mediaId}")]
     public async Task<IActionResult> RemoveMediaFromHistory(long mediaId)
     {
@@ -208,4 +321,13 @@ public class HeartbeatRequest
     public long MediaId { get; set; }
     public int CurrentTimeSeconds { get; set; }
     public bool IsCompleted { get; set; }
+}
+
+public class SaveWatchHistoryRequest
+{
+    public long? UserId { get; set; }
+    public long MediaId { get; set; }
+    public int? CurrentTimeSeconds { get; set; }
+    public int? LastPositionSeconds { get; set; }
+    public bool? IsCompleted { get; set; }
 }
