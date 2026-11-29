@@ -1,4 +1,4 @@
-// Lanswitch 2.0 API Client
+import { parseTimeSpanToSeconds } from './timeUtils';
 
 export const API_BASE = '/api';
 
@@ -44,6 +44,14 @@ export interface MediaItem {
   tags?: string[];
 }
 
+export interface Gap {
+  id: number;
+  text: string;
+  index: number;
+  aiAnalysis?: string;
+  aiGrammarContextIds?: number[];
+}
+
 export interface SubtitleWord {
   id?: number;
   text: string;
@@ -58,6 +66,7 @@ export interface SubtitleItem {
   endTimeSeconds: number;
   text: string;
   translation?: string;
+  gaps?: Gap[];
   words?: SubtitleWord[];
 }
 
@@ -282,7 +291,24 @@ export const api = {
 
   // Subtitles
   async getSubtitles(mediaId: number | string): Promise<SubtitleItem[]> {
-    return await request(`/subtitles/media/${mediaId}`);
+    const raw: any[] = await request(`/subtitle?mediaId=${mediaId}`);
+    return (raw || []).map(s => ({
+      id: s.id,
+      mediaId: s.mediaId,
+      index: s.index,
+      startTimeSeconds: typeof s.startTime === 'string' ? parseTimeSpanToSeconds(s.startTime) : (s.startTimeSeconds || 0),
+      endTimeSeconds: typeof s.endTime === 'string' ? parseTimeSpanToSeconds(s.endTime) : (s.endTimeSeconds || 0),
+      text: s.text,
+      translation: s.translation,
+      gaps: s.gaps || [],
+      words: s.words || []
+    }));
+  },
+
+  async analyzeSubtitle(subtitleId: number | string): Promise<any> {
+    return await request(`/subtitle/${subtitleId}/analyze`, {
+      method: 'POST'
+    });
   },
 
   // Dictionary / Word Translation
@@ -406,12 +432,30 @@ export const api = {
   async sendMediaChat(payload: {
     mediaId: number;
     message: string;
-    currentTimeSeconds?: number;
-  }): Promise<{ answer: string }> {
+    subtitleId?: number;
+    sessionId?: number;
+  }): Promise<{ response: string; mediaId?: number }> {
     return await request('/mediachat', {
       method: 'POST',
       body: JSON.stringify(payload)
     });
+  },
+
+  async getMediaChatHistory(mediaId: number | string): Promise<MediaChatMessage[]> {
+    try {
+      const msgs = await request<any[]>(`/mediachat/media/${mediaId}`);
+      if (Array.isArray(msgs)) {
+        return msgs.map(m => ({
+          id: m.id,
+          role: m.role === 'AI' || m.role === 'Model' ? 'AI' : 'User',
+          content: m.content || '',
+          createdAt: m.createdAt
+        }));
+      }
+      return [];
+    } catch {
+      return [];
+    }
   },
 
   // Watch History

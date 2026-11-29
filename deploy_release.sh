@@ -27,12 +27,12 @@ echo -e "${YELLOW}1. Frontend (web) build qilinmoqda...${NC}"
 npm --prefix "${PROJECT_ROOT}/web" run build
 
 echo -e "${YELLOW}2. Frontend fayllari serverga (/var/www/lanswitch.developerlogic.uz) yuklanmoqda...${NC}"
-rsync -avz \
+rsync -avz --delete \
     -e "ssh -F /dev/null -i ${PemFilePath} -o StrictHostKeyChecking=no" \
     "${PROJECT_ROOT}/web/dist/" \
     "${ServerUser}@${ServerIP}:/var/www/lanswitch.developerlogic.uz/"
 
-rsync -avz \
+rsync -avz --delete \
     -e "ssh -F /dev/null -i ${PemFilePath} -o StrictHostKeyChecking=no" \
     "${PROJECT_ROOT}/web/dist/" \
     "${ServerUser}@${ServerIP}:/home/ubuntu/projects/FrontendBuildings/lanswitch.developerlogic.uz/"

@@ -126,8 +126,8 @@ export default function Sidebar({ isExpanded, toggleSidebar }: SidebarProps) {
         {isExpanded && (
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800">
             <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
-                <Sparkles className="w-4 h-4 text-amber-500 shrink-0" />
+              <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
+                <img src="/favicon.svg" alt="Lanswitch" className="w-4 h-4 object-contain" />
                 <span>Lanswitch 2.0</span>
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">

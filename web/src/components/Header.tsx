@@ -61,12 +61,14 @@ export default function Header({ isSidebarExpanded, toggleSidebar, openUploadMod
           <Menu className="w-5 h-5" />
         </button>
 
-        <Link href="/" className="flex items-center gap-2">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-red-600 text-white flex items-center justify-center font-bold text-sm shadow-sm shadow-red-500/20">
-            <YouTubeIcon className="w-4 h-4 fill-white" />
-          </div>
+        <Link href="/" className="flex items-center gap-2.5">
+          <img 
+            src="/favicon.svg" 
+            alt="Lanswitch" 
+            className="w-8 h-8 rounded-xl object-contain drop-shadow-sm" 
+          />
           <span className="font-extrabold text-lg sm:text-xl tracking-tight text-slate-900 dark:text-white">
-            Lan<span className="text-red-600">switch</span>
+            Lan<span className="text-blue-600 dark:text-blue-400">switch</span>
           </span>
           <span className="hidden md:inline text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-slate-100 dark:bg-slate-800 text-slate-500">
             UZ

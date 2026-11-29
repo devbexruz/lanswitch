@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useRef, useTransition } from 'react';
+import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
+import ReactMarkdown from 'react-markdown';
 import { api, MediaItem, SubtitleItem, MediaChatMessage } from '../../utils/api';
+import { formatSecondsToMMSS } from '../../utils/timeUtils';
 import { useAuth } from '../../context/AuthContext';
 import WordPopup from '../../components/WordPopup';
 import AddToPlaylistModal from '../../components/AddToPlaylistModal';
@@ -11,21 +13,35 @@ import YouTubeIcon from '../../components/YouTubeIcon';
 import { 
   Play, 
   Pause, 
-  ThumbsUp, 
-  Share2, 
-  ListPlus, 
+  RotateCcw, 
+  RotateCw, 
+  Volume2, 
+  VolumeX, 
+  Maximize2, 
   Sparkles, 
   Send, 
   Bot, 
-  User as UserIcon, 
+  ArrowLeft, 
+  ChevronLeft, 
+  ChevronRight, 
+  BookOpen, 
+  ThumbsUp, 
+  Share2, 
+  ListPlus, 
+  X, 
   Check, 
-  Volume2,
-  ChevronRight,
+  MessageSquare,
   Flame,
-  MessageSquare
+  Film,
+  Subtitles,
+  HelpCircle,
+  Copy
 } from 'lucide-react';
 
+const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
+
 function PlayerContent() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const mediaId = searchParams.get('id') || searchParams.get('v') || '1';
 
@@ -33,96 +49,56 @@ function PlayerContent() {
   const [media, setMedia] = useState<MediaItem | null>(null);
   const [subtitles, setSubtitles] = useState<SubtitleItem[]>([]);
   const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
+  const [volume, setVolume] = useState<number>(1);
+  const [isMuted, setIsMuted] = useState(false);
+  const [showSubtitlesOnVideo, setShowSubtitlesOnVideo] = useState(true);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Likes & Follow
+  // Selected subtitle index for focused analysis
+  const [selectedSubtitleIndex, setSelectedSubtitleIndex] = useState<number>(0);
+  const [isUserBrowsingSubs, setIsUserBrowsingSubs] = useState(false);
+  const browsingTimerRef = useRef<any>(null);
+
+  // Likes & Social state
   const [likesCount, setLikesCount] = useState(0);
   const [isLiked, setIsLiked] = useState(false);
-  const [isFollowing, setIsFollowing] = useState(false);
-  const [subscribersCount, setSubscribersCount] = useState(0);
+  const [isCopiedShare, setIsCopiedShare] = useState(false);
 
-  // Tabs: 'subtitles' or 'ai_tutor'
-  const [activeTab, setActiveTab] = useState<'subtitles' | 'ai_tutor'>('subtitles');
-
-  // Word Popup
+  // Word translation modal
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
 
-  // Playlist modal
+  // Add to playlist modal
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
 
-  // AI Chat
-  const [chatMessages, setChatMessages] = useState<MediaChatMessage[]>([
-    {
-      role: 'AI',
-      content: 'Salom! Men sizning video bo\'yicha shaxsiy repetitoringizman. Video davomida istalgan subtitr, grammatika yoki ibora bo\'yicha savol bering!'
-    }
-  ]);
+  // AI Tutor Modal state
+  const [showAiTutorModal, setShowAiTutorModal] = useState(false);
+  const [aiModalTab, setAiModalTab] = useState<'analysis' | 'chat'>('analysis');
+  const [isAnalyzingSub, setIsAnalyzingSub] = useState(false);
+
+  // AI Chat state
+  const [chatMessages, setChatMessages] = useState<MediaChatMessage[]>([]);
   const [chatInput, setChatInput] = useState('');
   const [isAiThinking, setIsAiThinking] = useState(false);
+  const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
-  // Video element ref
+  // Element refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement | null>(null);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const activeSubRef = useRef<HTMLDivElement | null>(null);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+  const activeTranscriptItemRef = useRef<HTMLDivElement | null>(null);
 
+  // Load Media details, subtitles, and chat history
   useEffect(() => {
     if (mediaId) {
       loadMediaDetails(mediaId);
       loadSubtitles(mediaId);
+      loadChatHistory(mediaId);
     }
   }, [mediaId]);
-
-  // Periodic watch history update
-  useEffect(() => {
-    if (!mediaId || currentTime <= 0) return;
-    const timer = setTimeout(() => {
-      api.saveWatchHistory({
-        mediaId: Number(mediaId),
-        lastPositionSeconds: Math.floor(currentTime)
-      }).catch(() => {});
-    }, 5000);
-
-    return () => clearTimeout(timer);
-  }, [currentTime, mediaId]);
-
-  // YouTube Iframe message listener for time tracking
-  useEffect(() => {
-    if (!media?.youtubeId) return;
-
-    const interval = setInterval(() => {
-      if (iframeRef.current && iframeRef.current.contentWindow) {
-        iframeRef.current.contentWindow.postMessage(
-          JSON.stringify({ event: 'listening', id: iframeRef.current.id }),
-          '*'
-        );
-      }
-    }, 1000);
-
-    const handleMessage = (e: MessageEvent) => {
-      try {
-        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
-        if (data && data.info && typeof data.info.currentTime === 'number') {
-          setCurrentTime(data.info.currentTime);
-        }
-      } catch {}
-    };
-
-    window.addEventListener('message', handleMessage);
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('message', handleMessage);
-    };
-  }, [media?.youtubeId]);
-
-  // Auto scroll active subtitle into view
-  useEffect(() => {
-    if (activeSubRef.current) {
-      activeSubRef.current.scrollIntoView({
-        behavior: 'smooth',
-        block: 'nearest'
-      });
-    }
-  }, [currentTime]);
 
   const loadMediaDetails = async (id: string | number) => {
     try {
@@ -131,12 +107,8 @@ function PlayerContent() {
       setMedia(m);
       setLikesCount(m.likesCount || 0);
       setIsLiked(Boolean(m.isLikedByCurrentUser));
-
-      // Load creator profile if upload
-      if (m.creatorUserId) {
-        api.getUserProfile(m.creatorUserId).then(p => {
-          setSubscribersCount(p.subscribersCount || 0);
-        }).catch(() => {});
+      if (m.durationalMinutes) {
+        setDuration(m.durationalMinutes * 60);
       }
     } catch (e) {
       console.warn('Failed to load media:', e);
@@ -154,6 +126,307 @@ function PlayerContent() {
     }
   };
 
+  const loadChatHistory = async (id: string | number) => {
+    try {
+      const history = await api.getMediaChatHistory(id);
+      if (history && history.length > 0) {
+        setChatMessages(history);
+      } else {
+        setChatMessages([
+          {
+            role: 'AI',
+            content: "Salom! Men sizning video bo'yicha shaxsiy repetitoringizman. Video davomidagi istalgan subtitr, grammatika yoki ibora bo'yicha savol bering!"
+          }
+        ]);
+      }
+    } catch {
+      // Ignored if unauthenticated
+    }
+  };
+
+  // Find active subtitle matching currentTime
+  const activeSub = useMemo(() => {
+    if (!subtitles || subtitles.length === 0) return null;
+    return subtitles.find(
+      s => currentTime >= s.startTimeSeconds && currentTime <= Math.max(s.endTimeSeconds, s.startTimeSeconds + 2.5)
+    ) || null;
+  }, [subtitles, currentTime]);
+
+  const activeSubtitleIndex = useMemo(() => {
+    if (!activeSub) return -1;
+    return subtitles.findIndex(s => s.id === activeSub.id);
+  }, [activeSub, subtitles]);
+
+  // Sync selected subtitle with playback unless user manually browsed
+  useEffect(() => {
+    if (activeSubtitleIndex !== -1 && !isUserBrowsingSubs) {
+      setSelectedSubtitleIndex(activeSubtitleIndex);
+    }
+  }, [activeSubtitleIndex, isUserBrowsingSubs]);
+
+  // Auto-scroll active subtitle in transcript
+  useEffect(() => {
+    if (activeTranscriptItemRef.current && !isUserBrowsingSubs) {
+      activeTranscriptItemRef.current.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest'
+      });
+    }
+  }, [activeSubtitleIndex, isUserBrowsingSubs]);
+
+  // Current focused subtitle for analysis
+  const currentSub = subtitles[selectedSubtitleIndex] || (subtitles.length > 0 ? subtitles[0] : null);
+
+  // Extract concise translation & grammar summary from pre-generated aiAnalysis
+  const summaryData = useMemo(() => {
+    if (!currentSub) {
+      return { translation: null, grammarNote: null, fullAnalysis: null };
+    }
+
+    if (!currentSub.gaps || currentSub.gaps.length === 0) {
+      return { translation: currentSub.translation || null, grammarNote: null, fullAnalysis: null };
+    }
+
+    const firstGap = currentSub.gaps[0];
+    const raw = firstGap.aiAnalysis || '';
+    if (!raw.trim()) {
+      return { translation: currentSub.translation || null, grammarNote: null, fullAnalysis: null };
+    }
+
+    // Extract translation
+    const transMatch = raw.match(/Tarjima:\s*["“]?([^"”\n]+)["”]?/i) 
+      || raw.match(/["“]([^"”]+)["”]\s+degan\s+ma'noni/i)
+      || raw.match(/["“]([^"”]+)["”]/);
+    const translation = transMatch ? transMatch[1].trim() : (currentSub.translation || null);
+
+    // Extract grammar note
+    const grammarMatch = raw.match(/Grammatik\s+tahlil:\s*([\s\S]+?)(?=\n\n|$)/i);
+    let grammarNote = grammarMatch ? grammarMatch[1].trim() : null;
+
+    if (!grammarNote) {
+      const paragraphs = raw.split(/\n\s*\n/).filter(p => p.trim().length > 0);
+      grammarNote = paragraphs.find(p => !p.startsWith('Tarjima:') && !p.startsWith('Ma\'nosi:')) || paragraphs[0] || null;
+    }
+
+    return {
+      translation,
+      grammarNote,
+      fullAnalysis: raw
+    };
+  }, [currentSub]);
+
+  // Sentence Words with individual translations
+  const sentenceWords = useMemo(() => {
+    if (!currentSub) return [];
+    if (currentSub.words && currentSub.words.length > 0) {
+      return currentSub.words.map((w, idx) => ({
+        id: w.id || idx,
+        text: w.text,
+        translation: w.translation
+      }));
+    }
+    // Fallback: tokenize words from text
+    return currentSub.text
+      .split(' ')
+      .map(w => w.replace(/[.,/#!$%^&*;:{}=\-_`~()?"'’]/g, '').trim())
+      .filter(w => w.length > 0)
+      .map((w, idx) => ({ id: idx, text: w, translation: undefined }));
+  }, [currentSub]);
+
+  // YouTube Iframe PostMessage Time Listener
+  useEffect(() => {
+    if (!media?.youtubeId) return;
+
+    const interval = setInterval(() => {
+      if (iframeRef.current && iframeRef.current.contentWindow) {
+        iframeRef.current.contentWindow.postMessage(
+          JSON.stringify({ event: 'listening', id: iframeRef.current.id }),
+          '*'
+        );
+      }
+    }, 500);
+
+    const handleMessage = (e: MessageEvent) => {
+      try {
+        const data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
+        if (data && data.info) {
+          if (typeof data.info.currentTime === 'number') {
+            setCurrentTime(data.info.currentTime);
+          }
+          if (typeof data.info.duration === 'number' && data.info.duration > 0) {
+            setDuration(data.info.duration);
+          }
+          if (typeof data.info.playerState === 'number') {
+            setIsPlaying(data.info.playerState === 1);
+          }
+        }
+      } catch {}
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('message', handleMessage);
+    };
+  }, [media?.youtubeId]);
+
+  // Periodic Watch History save
+  useEffect(() => {
+    if (!mediaId || currentTime <= 3) return;
+    const timer = setTimeout(() => {
+      api.saveWatchHistory({
+        mediaId: Number(mediaId),
+        lastPositionSeconds: Math.floor(currentTime)
+      }).catch(() => {});
+    }, 8000);
+
+    return () => clearTimeout(timer);
+  }, [currentTime, mediaId]);
+
+  // Video seeking helper (Works for YouTube and HTML5 Video)
+  const seekTo = (seconds: number) => {
+    const target = Math.max(0, Math.min(seconds, duration || 999999));
+    setCurrentTime(target);
+
+    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'seekTo', args: [target, true] }),
+        '*'
+      );
+    } else if (videoRef.current) {
+      videoRef.current.currentTime = target;
+    }
+  };
+
+  // Play / Pause toggle
+  const togglePlay = () => {
+    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
+      const cmd = isPlaying ? 'pauseVideo' : 'playVideo';
+      iframeRef.current.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: cmd, args: [] }),
+        '*'
+      );
+      setIsPlaying(!isPlaying);
+    } else if (videoRef.current) {
+      if (videoRef.current.paused) {
+        videoRef.current.play();
+        setIsPlaying(true);
+      } else {
+        videoRef.current.pause();
+        setIsPlaying(false);
+      }
+    }
+  };
+
+  // Change playback speed
+  const changeSpeed = (speed: number) => {
+    setPlaybackSpeed(speed);
+    if (media?.youtubeId && iframeRef.current && iframeRef.current.contentWindow) {
+      iframeRef.current.contentWindow.postMessage(
+        JSON.stringify({ event: 'command', func: 'setPlaybackRate', args: [speed] }),
+        '*'
+      );
+    } else if (videoRef.current) {
+      videoRef.current.playbackRate = speed;
+    }
+  };
+
+  // Subtitle select by user
+  const handleSelectSubtitle = (index: number) => {
+    if (index < 0 || index >= subtitles.length) return;
+    setSelectedSubtitleIndex(index);
+    setIsUserBrowsingSubs(true);
+
+    if (browsingTimerRef.current) clearTimeout(browsingTimerRef.current);
+    browsingTimerRef.current = setTimeout(() => {
+      setIsUserBrowsingSubs(false);
+    }, 15000);
+  };
+
+  // Replay specific subtitle snippet
+  const handleReplaySubtitle = (sub: SubtitleItem) => {
+    seekTo(sub.startTimeSeconds);
+    if (!isPlaying) togglePlay();
+  };
+
+  // Trigger on-demand AI analysis if gaps don't exist yet
+  const handleTriggerAiAnalysis = async (subId: number) => {
+    if (isAnalyzingSub) return;
+    try {
+      setIsAnalyzingSub(true);
+      const res = await api.analyzeSubtitle(subId);
+      if (res && res.gaps) {
+        setSubtitles(prev => prev.map(s => s.id === subId ? {
+          ...s,
+          gaps: res.gaps,
+          words: res.words || s.words
+        } : s));
+      }
+    } catch (e) {
+      console.error('Failed to analyze subtitle:', e);
+    } finally {
+      setIsAnalyzingSub(false);
+    }
+  };
+
+  // Open AI Tutor modal
+  const handleOpenAiTutor = (subIndex?: number) => {
+    if (typeof subIndex === 'number') {
+      setSelectedSubtitleIndex(subIndex);
+    }
+    // Pause video
+    if (isPlaying) togglePlay();
+
+    const targetSub = typeof subIndex === 'number' ? subtitles[subIndex] : currentSub;
+    if (targetSub && (!targetSub.gaps || targetSub.gaps.length === 0)) {
+      handleTriggerAiAnalysis(targetSub.id);
+    }
+
+    setShowAiTutorModal(true);
+    setAiModalTab('analysis');
+  };
+
+  // Send message in AI Tutor chat
+  const handleSendChatMessage = async (msgOverride?: string) => {
+    const text = (msgOverride || chatInput).trim();
+    if (!text || isAiThinking || !media) return;
+
+    if (!user) {
+      requireAuth(() => {});
+      return;
+    }
+
+    setChatInput('');
+    setChatMessages(prev => [...prev, { role: 'User', content: text }]);
+    setIsAiThinking(true);
+
+    setTimeout(() => {
+      chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }, 50);
+
+    try {
+      const res = await api.sendMediaChat({
+        mediaId: media.id,
+        subtitleId: currentSub?.id,
+        message: text
+      });
+
+      const reply = res.response || "Javob topilmadi.";
+      setChatMessages(prev => [...prev, { role: 'AI', content: reply }]);
+    } catch (err: any) {
+      setChatMessages(prev => [...prev, {
+        role: 'AI',
+        content: err.message || "Kechirasiz, sun'iy intellekt bilan bog'lanishda xatolik yuz berdi."
+      }]);
+    } finally {
+      setIsAiThinking(false);
+      setTimeout(() => {
+        chatBottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+      }, 50);
+    }
+  };
+
+  // Handle Like/Dislike reaction
   const handleLike = async () => {
     if (!user) {
       requireAuth(() => {});
@@ -170,95 +443,75 @@ function PlayerContent() {
     }
   };
 
-  const handleFollow = async () => {
-    if (!user) {
-      requireAuth(() => {});
-      return;
-    }
-    if (!media?.creatorUserId) return;
-
-    try {
-      const res = await api.followUser(media.creatorUserId);
-      setIsFollowing(res.isFollowing);
-      setSubscribersCount(res.subscribersCount);
-    } catch (e) {
-      console.error(e);
+  // Share link
+  const handleShare = () => {
+    if (typeof window !== 'undefined' && navigator.clipboard) {
+      navigator.clipboard.writeText(window.location.href);
+      setIsCopiedShare(true);
+      setTimeout(() => setIsCopiedShare(false), 2000);
     }
   };
-
-  const handleSeek = (seconds: number) => {
-    setCurrentTime(seconds);
-    if (videoRef.current) {
-      videoRef.current.currentTime = seconds;
-      videoRef.current.play();
-    } else if (iframeRef.current && iframeRef.current.contentWindow) {
-      iframeRef.current.contentWindow.postMessage(
-        JSON.stringify({ event: 'command', func: 'seekTo', args: [seconds, true] }),
-        '*'
-      );
-    }
-  };
-
-  const handleSendChat = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!chatInput.trim() || isAiThinking || !media) return;
-
-    const userMsg = chatInput.trim();
-    setChatInput('');
-    setChatMessages(prev => [...prev, { role: 'User', content: userMsg }]);
-    setIsAiThinking(true);
-
-    try {
-      const res = await api.sendMediaChat({
-        mediaId: media.id,
-        message: userMsg,
-        currentTimeSeconds: Math.floor(currentTime)
-      });
-      setChatMessages(prev => [...prev, { role: 'AI', content: res.answer }]);
-    } catch (err: any) {
-      setChatMessages(prev => [
-        ...prev,
-        { role: 'AI', content: 'Kechirasiz, javob olishda xatolik yuz berdi: ' + (err.message || 'Tarmoq xatosi') }
-      ]);
-    } finally {
-      setIsAiThinking(false);
-    }
-  };
-
-  const formatTime = (seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = Math.floor(seconds % 60);
-    return `${m}:${s < 10 ? '0' : ''}${s}`;
-  };
-
-  const isYoutube = media?.sourceType === 'YouTube' || Boolean(media?.youtubeId);
 
   return (
-    <div className="p-4 sm:p-6 max-w-7xl mx-auto space-y-6">
+    <div className="w-full max-w-[1720px] mx-auto p-2 sm:p-4 lg:p-6 space-y-6">
       
-      {/* Top Breadcrumb */}
-      <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
-        <Link href="/" className="hover:text-blue-600 transition">Asosiy</Link>
-        <ChevronRight className="w-3.5 h-3.5" />
-        <span className="text-slate-800 dark:text-slate-200 truncate max-w-md">
-          {media?.title || 'Video Player'}
-        </span>
+      {/* =========================================================================
+          Top Bar: Back Button, Title, and Level Pill
+          ========================================================================= */}
+      <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-slate-800 pb-3">
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => router.back()}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">Ortga</span>
+          </button>
+
+          <h1 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white truncate max-w-xl">
+            {media?.title || 'Video Player'}
+          </h1>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {media?.level && (
+            <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300 text-xs font-extrabold">
+              {media.level}
+            </span>
+          )}
+          {media?.sourceType === 'YouTube' ? (
+            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-red-600 text-white text-xs font-extrabold shadow-xs">
+              <YouTubeIcon className="w-3.5 h-3.5 fill-white" />
+              YouTube
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-600 text-white text-xs font-bold shadow-xs">
+              <Sparkles className="w-3.5 h-3.5" />
+              Yuklangan
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Main Grid: Player on Left (7 cols), Subtitles / AI on Right (5 cols) */}
+      {/* =========================================================================
+          Main Grid: Video + Controls (Left) and Subtitle Analysis (Right)
+          ========================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         
-        {/* Left Video Area */}
-        <div className="lg:col-span-7 xl:col-span-8 space-y-4">
+        {/* Left Column (Video Player + Media Info) */}
+        <div className="lg:col-span-8 space-y-4">
           
-          {/* Video Container */}
-          <div className="relative aspect-video w-full rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-200 dark:border-slate-800">
-            {isYoutube && media?.youtubeId ? (
+          {/* Video Container with Overlaid Subtitles */}
+          <div 
+            ref={playerContainerRef}
+            className="relative w-full aspect-video rounded-3xl overflow-hidden bg-black shadow-2xl border border-slate-200/40 dark:border-slate-800 flex flex-col justify-center items-center"
+          >
+            {media?.sourceType === 'YouTube' && media?.youtubeId ? (
               <iframe
                 ref={iframeRef}
-                id="youtube-player-frame"
+                id="youtube-player-iframe"
+                src={`https://www.youtube-nocookie.com/embed/${media.youtubeId}?enablejsapi=1&origin=${typeof window !== 'undefined' ? window.location.origin : ''}&rel=0&playsinline=1`}
                 className="w-full h-full border-0"
-                src={`https://www.youtube.com/embed/${media.youtubeId}?enablejsapi=1&autoplay=1&modestbranding=1&rel=0`}
                 allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                 allowFullScreen
               />
@@ -266,306 +519,580 @@ function PlayerContent() {
               <video
                 ref={videoRef}
                 src={media.videoUrl}
-                controls
-                autoPlay
                 className="w-full h-full object-contain"
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
+                onPlay={() => setIsPlaying(true)}
+                onPause={() => setIsPlaying(false)}
+                playsInline
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center text-slate-500 text-sm">
-                Video manbasi topilmadi
+              <div className="text-center text-slate-400 p-8 space-y-2">
+                <Film className="w-12 h-12 mx-auto text-slate-600" />
+                <p className="text-sm">Video manbasi topilmadi</p>
+              </div>
+            )}
+
+            {/* Floating Interactive Subtitle Overlay on Video */}
+            {showSubtitlesOnVideo && activeSub && (
+              <div className="absolute bottom-4 inset-x-3 sm:inset-x-8 max-w-2xl mx-auto bg-black/85 backdrop-blur-md rounded-2xl px-4 py-3 border border-white/10 shadow-2xl z-20 flex items-center justify-between gap-3 animate-fadeIn">
+                <div className="flex-1 text-center sm:text-left text-sm sm:text-base font-bold text-white leading-relaxed">
+                  {activeSub.text.split(' ').map((word, i) => (
+                    <span
+                      key={i}
+                      onClick={() => setSelectedWord(word)}
+                      className="cursor-pointer hover:text-amber-300 hover:underline transition-colors px-0.5 inline-block"
+                      title="Tarjimasi va talaffuzi uchun bosing"
+                    >
+                      {word}{' '}
+                    </span>
+                  ))}
+                </div>
+
+                <button
+                  onClick={() => handleOpenAiTutor(activeSubtitleIndex)}
+                  className="shrink-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-bold shadow-md transition transform hover:scale-105"
+                  title="AI bilan gap tahlili"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                  <span>AI Tahlil</span>
+                </button>
               </div>
             )}
           </div>
 
-          {/* Video Metadata Header */}
-          <div className="space-y-3">
-            <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-white leading-tight">
-              {media?.title}
-            </h1>
+          {/* Player Quick Controls Toolbar (Seek 10s, Speed, Subtitle Toggle) */}
+          <div className="p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+            {/* Play/Pause & Seek Buttons */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={togglePlay}
+                className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition shadow-xs"
+                title={isPlaying ? "To'xtatish" : "Ijro etish"}
+              >
+                {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 ml-0.5 fill-current" />}
+              </button>
 
-            {/* Actions Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-slate-200 dark:border-slate-800">
-              
-              {/* Creator / Channel info */}
-              <div className="flex items-center gap-3">
-                {isYoutube ? (
-                  <div className="w-11 h-11 rounded-full bg-red-600 text-white flex items-center justify-center shrink-0 shadow-md">
-                    <YouTubeIcon className="w-6 h-6 fill-current" />
-                  </div>
-                ) : (
-                  <Link 
-                    href={media?.creatorUserId ? `/profile?id=${media.creatorUserId}` : '#'}
-                    className="w-11 h-11 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 font-bold flex items-center justify-center shrink-0 overflow-hidden text-sm"
-                  >
-                    {media?.creatorAvatar ? (
-                      <img src={media.creatorAvatar} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      (media?.creatorName || 'U').charAt(0).toUpperCase()
-                    )}
-                  </Link>
-                )}
+              <button
+                onClick={() => seekTo(currentTime - 10)}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition"
+                title="10 soniya orqaga"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>-10s</span>
+              </button>
 
-                <div>
-                  <h3 className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                    {isYoutube ? 'YouTube Channel' : (media?.creatorName || 'Muallif')}
-                    {isYoutube && (
-                      <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-sm bg-red-100 text-red-600 dark:bg-red-950/40 dark:text-red-400">
-                        OFFICIAL
-                      </span>
-                    )}
-                  </h3>
-                  <p className="text-xs text-slate-400">
-                    {isYoutube ? 'Erkin tahlil videosi' : `${subscribersCount} obunachilar`}
-                  </p>
-                </div>
+              <button
+                onClick={() => seekTo(currentTime + 10)}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition"
+                title="10 soniya oldinga"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+                <span>+10s</span>
+              </button>
 
-                {!isYoutube && media?.creatorUserId && media.creatorUserId !== user?.id && (
+              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 font-mono ml-2">
+                {formatSecondsToMMSS(currentTime)} / {formatSecondsToMMSS(duration)}
+              </span>
+            </div>
+
+            {/* Right: Subtitle switch & Speed pills */}
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setShowSubtitlesOnVideo(!showSubtitlesOnVideo)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition ${
+                  showSubtitlesOnVideo
+                    ? 'bg-blue-50 text-blue-600 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800'
+                    : 'bg-slate-100 text-slate-400 dark:bg-slate-800'
+                }`}
+                title="Videodagi subtitrni yoqish / o'chirish"
+              >
+                <Subtitles className="w-3.5 h-3.5" />
+                <span>Subtitr</span>
+              </button>
+
+              {/* Speed Pills */}
+              <div className="flex items-center p-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[11px] font-bold">
+                {PLAYBACK_SPEEDS.map((sp) => (
                   <button
-                    onClick={handleFollow}
-                    className={`ml-2 px-4 py-1.5 rounded-full font-bold text-xs transition shadow-xs ${
-                      isFollowing
-                        ? 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-                        : 'bg-slate-900 dark:bg-white text-white dark:text-slate-900'
+                    key={sp}
+                    onClick={() => changeSpeed(sp)}
+                    className={`px-2 py-1 rounded-full transition ${
+                      playbackSpeed === sp
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
                     }`}
                   >
-                    {isFollowing ? 'Obunadasiz' : 'Obuna bo\'lish'}
+                    {sp}x
                   </button>
-                )}
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Video Metadata & Action Bar (Views, Likes, Share, Playlist) */}
+          <div className="p-4 sm:p-5 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white leading-tight">
+                  {media?.title}
+                </h2>
+                <div className="flex items-center gap-2 mt-1 text-xs text-slate-500 font-medium">
+                  <span>{(media?.viewsCount || 0).toLocaleString()} ko'rildi</span>
+                  <span>•</span>
+                  <span>{subtitles.length} ta gap tahlili</span>
+                </div>
               </div>
 
-              {/* Action Buttons: Like, Share, Add to Playlist */}
-              <div className="flex items-center gap-2">
+              {/* Reaction Buttons */}
+              <div className="flex items-center gap-2 shrink-0">
                 <button
                   onClick={handleLike}
-                  className={`flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs transition border ${
+                  className={`flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs sm:text-sm transition ${
                     isLiked
-                      ? 'bg-blue-50 dark:bg-blue-950/40 border-blue-500 text-blue-600 dark:text-blue-400'
-                      : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                      ? 'bg-blue-600 text-white shadow-sm'
+                      : 'bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200'
                   }`}
+                  title="Videoga like bosish"
                 >
                   <ThumbsUp className={`w-4 h-4 ${isLiked ? 'fill-current' : ''}`} />
                   <span>{likesCount}</span>
                 </button>
 
                 <button
-                  onClick={() => setIsPlaylistModalOpen(true)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-full font-bold text-xs border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition"
-                  title="Pleylistga qo'shish"
+                  onClick={handleShare}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm transition"
+                  title="Havolani ulashish"
                 >
-                  <ListPlus className="w-4 h-4" />
-                  <span className="hidden sm:inline">Pleylistga</span>
+                  <Share2 className="w-4 h-4" />
+                  <span>{isCopiedShare ? 'Nusxalandi! ✓' : 'Ulashish'}</span>
                 </button>
 
                 <button
-                  onClick={() => {
-                    if (navigator.clipboard) {
-                      navigator.clipboard.writeText(window.location.href);
-                      alert('Havola nusxalandi!');
-                    }
-                  }}
-                  className="p-2 rounded-full border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300 transition"
-                  title="Ulashish"
+                  onClick={() => setIsPlaylistModalOpen(true)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs sm:text-sm transition"
+                  title="Pleylistga qo'shish"
                 >
-                  <Share2 className="w-4 h-4" />
+                  <ListPlus className="w-4 h-4" />
+                  <span className="hidden sm:inline">Pleylist</span>
                 </button>
               </div>
-
             </div>
 
-            {/* Description box */}
+            {/* Description */}
             {media?.description && (
-              <div className="p-4 rounded-2xl bg-slate-100/70 dark:bg-slate-800/50 text-xs sm:text-sm text-slate-700 dark:text-slate-300 leading-relaxed">
-                {media.description}
+              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                <p className="whitespace-pre-line">{media.description}</p>
               </div>
             )}
-
-            {/* Tag Pills */}
-            {media?.tags && media.tags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 pt-1">
-                {media.tags.map((t, i) => (
-                  <Link
-                    key={i}
-                    href={`/search?q=${encodeURIComponent(t)}`}
-                    className="text-xs font-semibold px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-100 transition"
-                  >
-                    #{t}
-                  </Link>
-                ))}
-              </div>
-            )}
-
           </div>
 
         </div>
 
-        {/* Right Sidebar: Subtitles Transcript & Gemini AI Tutor */}
-        <div className="lg:col-span-5 xl:col-span-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-xl flex flex-col h-[650px]">
+        {/* Right Column: Comprehensive Subtitle Analysis Panel */}
+        <div className="lg:col-span-4 space-y-4">
           
-          {/* Header tabs */}
-          <div className="flex border-b border-slate-100 dark:border-slate-800 p-2 gap-2 bg-slate-50 dark:bg-slate-800/40">
-            <button
-              onClick={() => setActiveTab('subtitles')}
-              className={`flex-1 py-2 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${
-                activeTab === 'subtitles'
-                  ? 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-400 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <span>Subtitrlar ({subtitles.length})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab('ai_tutor')}
-              className={`flex-1 py-2 rounded-2xl font-bold text-xs flex items-center justify-center gap-1.5 transition ${
-                activeTab === 'ai_tutor'
-                  ? 'bg-white dark:bg-slate-800 text-purple-600 dark:text-purple-400 shadow-sm'
-                  : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-              <span>AI Repetitor</span>
-            </button>
-          </div>
-
-          {/* Subtitles Tab */}
-          {activeTab === 'subtitles' && (
-            <div className="flex-1 overflow-y-auto p-3 space-y-2.5 divide-y divide-slate-100 dark:divide-slate-800/60">
-              {subtitles.length === 0 ? (
-                <div className="text-center py-20 space-y-2 text-slate-400">
-                  <p className="text-sm font-semibold">Subtitrlar hali yuklanmadi</p>
-                  <p className="text-xs">Ushbu video uchun subtitrlar tahlil qilinmoqda...</p>
-                </div>
-              ) : (
-                subtitles.map((s) => {
-                  const isActive = s.startTimeSeconds <= currentTime && currentTime <= s.endTimeSeconds;
-                  const words = s.text.split(' ');
-
-                  return (
-                    <div
-                      key={s.id}
-                      ref={isActive ? activeSubRef : null}
-                      className={`pt-2.5 p-3 rounded-2xl transition cursor-pointer ${
-                        isActive
-                          ? 'bg-blue-50 dark:bg-blue-950/40 border-l-4 border-blue-600 pl-3'
-                          : 'hover:bg-slate-50 dark:hover:bg-slate-800/40'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-400 mb-1">
-                        <button
-                          onClick={() => handleSeek(s.startTimeSeconds)}
-                          className="hover:text-blue-600 flex items-center gap-1"
-                        >
-                          <Play className="w-2.5 h-2.5 fill-current" />
-                          <span>{formatTime(s.startTimeSeconds)}</span>
-                        </button>
-                        {isActive && (
-                          <span className="text-blue-600 text-[10px] uppercase tracking-wider font-extrabold">
-                            Hozirgi gap
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Clickable words */}
-                      <p className={`text-sm leading-relaxed ${isActive ? 'font-bold text-slate-900 dark:text-white' : 'text-slate-700 dark:text-slate-300'}`}>
-                        {words.map((w, wIdx) => (
-                          <span
-                            key={wIdx}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setSelectedWord(w);
-                            }}
-                            className="inline-block hover:text-blue-600 hover:bg-blue-100/60 dark:hover:bg-blue-900/50 rounded-sm px-0.5 transition cursor-pointer"
-                            title="Tarjimasini ko'rish"
-                          >
-                            {w}{' '}
-                          </span>
-                        ))}
-                      </p>
-
-                      {/* Translation preview if available */}
-                      {s.translation && (
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 italic">
-                          {s.translation}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          )}
-
-          {/* Gemini AI Tutor Tab */}
-          {activeTab === 'ai_tutor' && (
-            <div className="flex-1 flex flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
-                {chatMessages.map((msg, idx) => (
-                  <div
-                    key={idx}
-                    className={`flex gap-2.5 ${msg.role === 'User' ? 'justify-end' : 'justify-start'}`}
-                  >
-                    {msg.role === 'AI' && (
-                      <div className="w-7 h-7 rounded-xl bg-purple-100 dark:bg-purple-900/50 text-purple-600 dark:text-purple-300 flex items-center justify-center shrink-0 text-xs">
-                        <Bot className="w-4 h-4" />
-                      </div>
-                    )}
-                    <div
-                      className={`p-3 rounded-2xl text-xs sm:text-sm max-w-[85%] leading-relaxed ${
-                        msg.role === 'User'
-                          ? 'bg-blue-600 text-white rounded-br-none'
-                          : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 rounded-bl-none'
-                      }`}
-                    >
-                      {msg.content}
-                    </div>
-                  </div>
-                ))}
-
-                {isAiThinking && (
-                  <div className="flex gap-2.5 items-center text-xs text-purple-600 dark:text-purple-400 animate-pulse">
-                    <Bot className="w-4 h-4" />
-                    <span>AI tahlil qilmoqda...</span>
-                  </div>
+          {/* Main Focus Card ("Jonli Tahlil - Subtitrlar") */}
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs space-y-4">
+            
+            {/* Header: Counter, Replay, Prev/Next */}
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 text-xs font-black">
+                  {currentSub ? `${selectedSubtitleIndex + 1} / ${subtitles.length}` : 'Subtitr'}
+                </span>
+                {currentSub && (
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {formatSecondsToMMSS(currentSub.startTimeSeconds)}
+                  </span>
                 )}
               </div>
 
-              {/* Chat Input */}
-              <form onSubmit={handleSendChat} className="p-3 border-t border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 flex items-center gap-2">
-                <input
-                  type="text"
-                  placeholder="Videodagi grammatika yoki so'z haqida so'rang..."
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  className="flex-1 px-3.5 py-2 text-xs sm:text-sm rounded-full border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-purple-500"
-                />
+              {/* Prev / Play Segment / Next */}
+              <div className="flex items-center gap-1">
                 <button
-                  type="submit"
-                  disabled={isAiThinking || !chatInput.trim()}
-                  className="w-8 h-8 rounded-full bg-purple-600 hover:bg-purple-700 text-white flex items-center justify-center transition disabled:opacity-50 shrink-0"
+                  onClick={() => handleSelectSubtitle(selectedSubtitleIndex - 1)}
+                  disabled={selectedSubtitleIndex <= 0}
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition"
+                  title="Oldingi gap"
                 >
-                  <Send className="w-4 h-4" />
+                  <ChevronLeft className="w-4 h-4" />
                 </button>
-              </form>
+
+                {currentSub && (
+                  <button
+                    onClick={() => handleReplaySubtitle(currentSub)}
+                    className="flex items-center gap-1 px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-xs"
+                    title="Ushbu gapni qayta tinglash"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>Tinglash</span>
+                  </button>
+                )}
+
+                <button
+                  onClick={() => handleSelectSubtitle(selectedSubtitleIndex + 1)}
+                  disabled={selectedSubtitleIndex >= subtitles.length - 1}
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-30 transition"
+                  title="Keyingi gap"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
             </div>
-          )}
+
+            {/* Clickable English Sentence */}
+            <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+              <span className="text-[10px] uppercase tracking-wider font-extrabold text-slate-400 block mb-1">
+                Inglizcha Matn (So'zni bosing):
+              </span>
+              <p className="text-sm sm:text-base font-bold text-slate-900 dark:text-white leading-relaxed">
+                {currentSub ? (
+                  currentSub.text.split(' ').map((w, idx) => (
+                    <span
+                      key={idx}
+                      onClick={() => setSelectedWord(w)}
+                      className="cursor-pointer hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors px-0.5 inline-block"
+                      title="Tarjimasi va talaffuzini ko'rish"
+                    >
+                      {w}{' '}
+                    </span>
+                  ))
+                ) : (
+                  <span className="text-slate-400 italic">Subtitr yuklanmoqda...</span>
+                )}
+              </p>
+            </div>
+
+            {/* Qisqacha Mazmun: Tarjima & Qisqa Grammatika */}
+            {(summaryData.translation || summaryData.grammarNote) && (
+              <div className="space-y-2.5 p-3 rounded-2xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/40">
+                {summaryData.translation && (
+                  <div className="flex items-start gap-2 text-xs sm:text-sm">
+                    <span className="text-base leading-none">🇺🇿</span>
+                    <span className="font-semibold text-blue-950 dark:text-blue-200">
+                      «{summaryData.translation}»
+                    </span>
+                  </div>
+                )}
+                {summaryData.grammarNote && (
+                  <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 pt-1.5 border-t border-blue-100/80 dark:border-blue-900/40">
+                    <span className="text-base leading-none">🎯</span>
+                    <div className="leading-relaxed">
+                      <ReactMarkdown>{summaryData.grammarNote}</ReactMarkdown>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Gapdagi So'zlar (Sentence Words Grid) */}
+            {sentenceWords.length > 0 && (
+              <div className="space-y-2">
+                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                  <span>🔤</span> Gapdagi so'zlar:
+                </span>
+                <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto no-scrollbar">
+                  {sentenceWords.map((sw, idx) => (
+                    <button
+                      key={idx}
+                      onClick={() => setSelectedWord(sw.text)}
+                      className="px-2.5 py-1 rounded-xl bg-slate-100 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 hover:bg-blue-50 dark:hover:bg-blue-900/40 hover:text-blue-600 dark:hover:text-blue-400 transition"
+                      title="Tarjimasi va talaffuzini eshitish"
+                    >
+                      <span>{sw.text}</span>
+                      {sw.translation && (
+                        <span className="text-[10px] text-blue-600 dark:text-blue-400 font-normal">
+                          ({sw.translation})
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Launch AI Tutor Button */}
+            <button
+              onClick={() => handleOpenAiTutor()}
+              className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:opacity-95 text-white transition shadow-md group"
+            >
+              <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                <Sparkles className="w-4 h-4 text-amber-300 animate-spin group-hover:rotate-180 transition-transform duration-500" />
+                <span>AI Ustoz Bilan Tahlil</span>
+              </div>
+              <span className="text-xs bg-white/20 backdrop-blur-xs px-2.5 py-1 rounded-full font-bold">
+                Interaktiv Chat ➔
+              </span>
+            </button>
+          </div>
+
+          {/* Full Interactive Dialogue Transcript List */}
+          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2 mb-3">
+              <h3 className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                <Subtitles className="w-4 h-4 text-blue-600" />
+                <span>Barcha Dialoglar ({subtitles.length})</span>
+              </h3>
+            </div>
+
+            <div 
+              ref={transcriptScrollRef}
+              className="space-y-1.5 max-h-[360px] overflow-y-auto no-scrollbar pr-1"
+            >
+              {subtitles.map((sub, idx) => {
+                const isActive = activeSubtitleIndex === idx;
+                const isSelected = selectedSubtitleIndex === idx;
+
+                return (
+                  <div
+                    key={sub.id}
+                    ref={isActive ? activeTranscriptItemRef : null}
+                    onClick={() => {
+                      handleSelectSubtitle(idx);
+                      seekTo(sub.startTimeSeconds);
+                    }}
+                    className={`p-2.5 rounded-2xl transition cursor-pointer flex items-start gap-2.5 ${
+                      isActive
+                        ? 'bg-blue-50 dark:bg-blue-900/30 border-l-4 border-blue-600 dark:border-blue-400 font-semibold'
+                        : isSelected
+                        ? 'bg-slate-100 dark:bg-slate-800'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/60'
+                    }`}
+                  >
+                    <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-1.5 py-0.5 rounded-md shrink-0 mt-0.5">
+                      {formatSecondsToMMSS(sub.startTimeSeconds)}
+                    </span>
+                    <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug flex-1">
+                      {sub.text}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
 
         </div>
 
       </div>
 
-      {/* Word Popup Modal */}
-      <WordPopup
-        word={selectedWord}
-        onClose={() => setSelectedWord(null)}
-      />
+      {/* =========================================================================
+          AI Ustoz Bilan Tahlil - Full Modal / Drawer
+          ========================================================================= */}
+      {showAiTutorModal && (
+        <div 
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/60 backdrop-blur-sm animate-fadeIn"
+          onClick={() => setShowAiTutorModal(false)}
+        >
+          <div 
+            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Modal Header */}
+            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">
+                  🤖
+                </div>
+                <div>
+                  <h3 className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-white">
+                    AI Ustoz Bilan Tahlil
+                  </h3>
+                  <span className="text-[11px] text-slate-400">
+                    {currentSub ? `Vaqt: ${formatSecondsToMMSS(currentSub.startTimeSeconds)}` : 'Jonli muloqot'}
+                  </span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => setShowAiTutorModal(false)}
+                className="p-1.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 transition"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Target Sentence Banner with Replay */}
+            {currentSub && (
+              <div className="px-5 py-3 bg-blue-50 dark:bg-blue-950/30 border-b border-blue-100 dark:border-blue-900/40 flex items-center justify-between gap-3">
+                <div className="flex-1">
+                  <span className="text-[10px] uppercase font-bold text-blue-600 dark:text-blue-400 block">
+                    Tahlil qilinayotgan gap:
+                  </span>
+                  <p className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+                    “{currentSub.text}”
+                  </p>
+                </div>
+                <button
+                  onClick={() => handleReplaySubtitle(currentSub)}
+                  className="shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition shadow-xs"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>Tinglash</span>
+                </button>
+              </div>
+            )}
+
+            {/* Modal Tabs */}
+            <div className="flex border-b border-slate-100 dark:border-slate-800 px-5 pt-2">
+              <button
+                onClick={() => setAiModalTab('analysis')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition ${
+                  aiModalTab === 'analysis'
+                    ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>Grammatik Tahlil</span>
+              </button>
+
+              <button
+                onClick={() => setAiModalTab('chat')}
+                className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold border-b-2 transition ${
+                  aiModalTab === 'chat'
+                    ? 'border-blue-600 text-blue-600 dark:text-blue-400'
+                    : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-white'
+                }`}
+              >
+                <MessageSquare className="w-4 h-4" />
+                <span>AI Ustoz Chat</span>
+                {chatMessages.length > 1 && (
+                  <span className="px-1.5 py-0.2 rounded-full bg-blue-100 dark:bg-blue-900 text-blue-700 dark:text-blue-300 text-[10px]">
+                    {chatMessages.length}
+                  </span>
+                )}
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="flex-1 overflow-y-auto p-5 no-scrollbar">
+              {aiModalTab === 'analysis' ? (
+                <div className="space-y-4">
+                  {isAnalyzingSub ? (
+                    <div className="text-center py-12 space-y-3">
+                      <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+                      <p className="text-xs text-slate-400 font-medium">Gemini AI gapni grammatik tahlil qilmoqda...</p>
+                    </div>
+                  ) : summaryData.fullAnalysis ? (
+                    <div className="prose dark:prose-invert prose-sm max-w-none leading-relaxed">
+                      <ReactMarkdown>{summaryData.fullAnalysis}</ReactMarkdown>
+                    </div>
+                  ) : (
+                    <div className="text-center py-8 space-y-3">
+                      <p className="text-xs text-slate-500">Ushbu gap uchun AI tahlili hali yuklanmagan.</p>
+                      {currentSub && (
+                        <button
+                          onClick={() => handleTriggerAiAnalysis(currentSub.id)}
+                          className="px-4 py-2 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 transition shadow-sm"
+                        >
+                          Tahlil qilishni boshlash
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ) : (
+                /* AI Chat Tab */
+                <div className="flex flex-col h-full min-h-[320px] justify-between">
+                  {/* Messages Feed */}
+                  <div className="space-y-3 overflow-y-auto max-h-[380px] pr-2 no-scrollbar">
+                    {chatMessages.map((msg, i) => (
+                      <div
+                        key={i}
+                        className={`flex gap-2.5 ${msg.role === 'User' ? 'justify-end' : 'justify-start'}`}
+                      >
+                        {msg.role === 'AI' && (
+                          <div className="w-7 h-7 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 text-xs font-bold">
+                            🤖
+                          </div>
+                        )}
+                        <div
+                          className={`max-w-[80%] rounded-2xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed ${
+                            msg.role === 'User'
+                              ? 'bg-blue-600 text-white rounded-tr-xs'
+                              : 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white rounded-tl-xs'
+                          }`}
+                        >
+                          <ReactMarkdown>{msg.content}</ReactMarkdown>
+                        </div>
+                      </div>
+                    ))}
+                    {isAiThinking && (
+                      <div className="flex gap-2.5 items-center text-xs text-slate-400">
+                        <div className="w-7 h-7 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0 text-xs font-bold animate-pulse">
+                          🤖
+                        </div>
+                        <span className="italic">AI Ustoz yozmoqda...</span>
+                      </div>
+                    )}
+                    <div ref={chatBottomRef} />
+                  </div>
+
+                  {/* Predefined prompt pills */}
+                  <div className="flex gap-1.5 overflow-x-auto py-2 no-scrollbar">
+                    <button
+                      onClick={() => handleSendChatMessage("Bu gapda qaysi zamon ishlatilgan va formulasi qanday?")}
+                      className="px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap transition shrink-0"
+                    >
+                      💡 Zamon tahlili
+                    </button>
+                    <button
+                      onClick={() => handleSendChatMessage("Gapdagi iboralar va so'z birikmalarini tushuntirib ber")}
+                      className="px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap transition shrink-0"
+                    >
+                      📚 Iboralar
+                    </button>
+                    <button
+                      onClick={() => handleSendChatMessage("Bu gapga o'xshash yana 3 ta misol tuzib ber")}
+                      className="px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-xs text-slate-700 dark:text-slate-300 font-medium whitespace-nowrap transition shrink-0"
+                    >
+                      ✍️ 3 ta misol
+                    </button>
+                  </div>
+
+                  {/* Chat Input */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendChatMessage();
+                    }}
+                    className="flex items-center gap-2 pt-2 border-t border-slate-100 dark:border-slate-800"
+                  >
+                    <input
+                      type="text"
+                      placeholder="AI Ustozga savol bering..."
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      className="flex-1 bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-white text-xs sm:text-sm px-4 py-2.5 rounded-full focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!chatInput.trim() || isAiThinking}
+                      className="w-9 h-9 rounded-full bg-blue-600 hover:bg-blue-700 text-white flex items-center justify-center transition disabled:opacity-40"
+                    >
+                      <Send className="w-4 h-4" />
+                    </button>
+                  </form>
+                </div>
+              )}
+            </div>
+
+          </div>
+        </div>
+      )}
+
+      {/* Word Popup Tooltip */}
+      <WordPopup word={selectedWord} onClose={() => setSelectedWord(null)} />
 
       {/* Add To Playlist Modal */}
-      <AddToPlaylistModal
-        mediaId={media?.id || null}
-        isOpen={isPlaylistModalOpen}
-        onClose={() => setIsPlaylistModalOpen(false)}
-      />
+      {media && (
+        <AddToPlaylistModal
+          mediaId={media.id}
+          isOpen={isPlaylistModalOpen}
+          onClose={() => setIsPlaylistModalOpen(false)}
+        />
+      )}
 
     </div>
   );
@@ -573,8 +1100,12 @@ function PlayerContent() {
 
 export default function PlayerPage() {
   return (
-    <React.Suspense fallback={<div className="p-12 text-center text-xs text-slate-400">Video yuklanmoqda...</div>}>
+    <Suspense fallback={
+      <div className="py-20 text-center">
+        <div className="w-8 h-8 border-3 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto" />
+      </div>
+    }>
       <PlayerContent />
-    </React.Suspense>
+    </Suspense>
   );
 }
