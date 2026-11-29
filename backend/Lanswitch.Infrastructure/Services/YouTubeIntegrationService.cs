@@ -415,14 +415,14 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
                     }
                     await _db.SaveChangesAsync();
 
-                    var allTags = refreshed.Keywords.Concat(refreshed.Hashtags)
+                    var refreshedTags = refreshed.Keywords.Concat(refreshed.Hashtags)
                         .Select(t => t.Trim().TrimStart('#'))
                         .Where(t => t.Length >= 2 && t.Length <= 50)
                         .Distinct(StringComparer.OrdinalIgnoreCase)
                         .Take(15).ToList();
-                    if (allTags.Count > 0 && (existing.MediaTags == null || existing.MediaTags.Count == 0))
+                    if (refreshedTags.Count > 0 && (existing.MediaTags == null || existing.MediaTags.Count == 0))
                     {
-                        await _popularityService.AttachTagsToMediaAsync(existing.Id, allTags, existing.LanguageId, false);
+                        await _popularityService.AttachTagsToMediaAsync(existing.Id, refreshedTags, existing.LanguageId, false);
                     }
                 }
                 catch (Exception ex)
