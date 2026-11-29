@@ -27,22 +27,28 @@ def run():
         WHERE "Id" = 17;
     """)
 
-    # Charlotte episode subtitle ranges
+    cur.execute("""
+        UPDATE "Subtitles"
+        SET "MediaId" = 17
+        WHERE "Id" >= 12608 AND "Id" <= 12886;
+    """)
+
+    # Charlotte episode subtitle ranges (verified with video audio timestamps)
     charlotte_episodes_data = [
         # (ep_num, min_id, max_id, file_suffix, title)
-        (2, 5947, 6171, 'EP%2002%20@english_dub_anime.mp4', 'Charlotte - 2-qism'),
-        (3, 6172, 6422, 'EP%2003%20@english_dub_anime.mp4', 'Charlotte - 3-qism'),
-        (4, 6423, 6680, 'EP%2004%20@english_dub_anime.mp4', 'Charlotte - 4-qism'),
-        (5, 6681, 6935, 'EP%2005%20@english_dub_anime.mp4', 'Charlotte - 5-qism'),
-        (6, 7172, 7407, 'EP%2006%20@english_dub_anime.mp4', 'Charlotte - 6-qism'),
-        (7, 7408, 7693, 'EP%2007%20@english_dub_anime.mp4', 'Charlotte - 7-qism'),
-        (8, 7694, 7957, 'EP%2008%20@english_dub_anime.mp4', 'Charlotte - 8-qism'),
-        (9, 7958, 8286, 'EP%2009%20@english_dub_anime.mp4', 'Charlotte - 9-qism'),
-        (10, 8287, 8582, 'EP%2010%20@english_dub_anime.mp4', 'Charlotte - 10-qism'),
-        (11, 8583, 8903, 'EP%2011%20@english_dub_anime.mp4', 'Charlotte - 11-qism'),
-        (12, 8904, 9145, 'EP%2012%20@english_dub_anime.mp4', 'Charlotte - 12-qism'),
-        (13, 9146, 9426, 'EP%2013%20@english_dub_anime.mp4', 'Charlotte - 13-qism'),
-        (14, 12608, 12886, 'Special%20EP%20@english_dub_anime.mp4', 'Charlotte - Maxsus qism (Special)')
+        (2, 5700, 5946, 'EP%2002%20@english_dub_anime.mp4', 'Charlotte - 2-qism'),
+        (3, 5947, 6171, 'EP%2003%20@english_dub_anime.mp4', 'Charlotte - 3-qism'),
+        (4, 6172, 6422, 'EP%2004%20@english_dub_anime.mp4', 'Charlotte - 4-qism'),
+        (5, 6423, 6680, 'EP%2005%20@english_dub_anime.mp4', 'Charlotte - 5-qism'),
+        (6, 6681, 6935, 'EP%2006%20@english_dub_anime.mp4', 'Charlotte - 6-qism'),
+        (7, 7172, 7407, 'EP%2007%20@english_dub_anime.mp4', 'Charlotte - 7-qism'),
+        (8, 7408, 7693, 'EP%2008%20@english_dub_anime.mp4', 'Charlotte - 8-qism'),
+        (9, 7694, 7957, 'EP%2009%20@english_dub_anime.mp4', 'Charlotte - 9-qism'),
+        (10, 7958, 8286, 'EP%2010%20@english_dub_anime.mp4', 'Charlotte - 10-qism'),
+        (11, 8287, 8582, 'EP%2011%20@english_dub_anime.mp4', 'Charlotte - 11-qism'),
+        (12, 8583, 8903, 'EP%2012%20@english_dub_anime.mp4', 'Charlotte - 12-qism'),
+        (13, 8904, 9145, 'EP%2013%20@english_dub_anime.mp4', 'Charlotte - 13-qism'),
+        (14, 9146, 9426, 'Special%20EP%20@english_dub_anime.mp4', 'Charlotte - Maxsus qism (Special)')
     ]
 
     charlotte_media_ids = [17]
