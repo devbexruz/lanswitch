@@ -5,10 +5,12 @@ export const API_BASE = '/api';
 export interface User {
   id: number;
   name: string;
+  fullName?: string;
   email?: string;
   username?: string;
   avatarUrl?: string;
-  role: 'User' | 'Admin';
+  profileImage?: string;
+  role: 'User' | 'Admin' | 'Teacher' | 'Student';
   isPremium?: boolean;
   premiumPlanType?: 'Monthly' | 'Yearly';
   premiumExpiresAt?: string;
@@ -171,17 +173,19 @@ export interface MediaChatMessage {
 // Token helper
 export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('token') || localStorage.getItem('access_token');
+  return localStorage.getItem('token') || localStorage.getItem('lanswitch_token') || localStorage.getItem('access_token');
 }
 
 export function setAuthToken(token: string) {
   if (typeof window === 'undefined') return;
   localStorage.setItem('token', token);
+  localStorage.setItem('lanswitch_token', token);
 }
 
 export function removeAuthToken() {
   if (typeof window === 'undefined') return;
   localStorage.removeItem('token');
+  localStorage.removeItem('lanswitch_token');
   localStorage.removeItem('access_token');
 }
 
@@ -223,6 +227,36 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   // Auth
+  async magicLogin(token: string): Promise<{ accessToken: string; user: User }> {
+    const res = await request<any>('/auth/magic-login', {
+      method: 'POST',
+      body: JSON.stringify({ token })
+    });
+    return {
+      accessToken: res.accessToken,
+      user: {
+        ...res.user,
+        name: res.user?.name || res.user?.fullName || 'Foydalanuvchi',
+        avatarUrl: res.user?.avatarUrl || res.user?.profileImage,
+      }
+    };
+  },
+
+  async demoLogin(userId = 3, role = 'Student'): Promise<{ accessToken: string; user: User }> {
+    const res = await request<any>('/auth/telegram-auto-login', {
+      method: 'POST',
+      body: JSON.stringify({ userId, role })
+    });
+    return {
+      accessToken: res.accessToken,
+      user: {
+        ...res.user,
+        name: res.user?.name || res.user?.fullName || 'Foydalanuvchi',
+        avatarUrl: res.user?.avatarUrl || res.user?.profileImage,
+      }
+    };
+  },
+
   async login(payload: { email?: string; username?: string; password: string }): Promise<{ token: string; user: User }> {
     return await request('/auth/login', {
       method: 'POST',
@@ -238,14 +272,36 @@ export const api = {
   },
 
   async loginWithTelegram(initData: string): Promise<{ token: string; user: User }> {
-    return await request('/auth/telegram', {
+    const res = await request<any>('/auth/telegram-auto-login', {
       method: 'POST',
       body: JSON.stringify({ initData })
     });
+    return {
+      token: res.accessToken,
+      user: {
+        ...res.user,
+        name: res.user?.name || res.user?.fullName || 'Foydalanuvchi',
+        avatarUrl: res.user?.avatarUrl || res.user?.profileImage,
+      }
+    };
   },
 
   async getMe(): Promise<User> {
-    return await request('/auth/me');
+    try {
+      const raw = await request<any>('/auth/me');
+      return {
+        ...raw,
+        name: raw.name || raw.fullName || 'Foydalanuvchi',
+        avatarUrl: raw.avatarUrl || raw.profileImage,
+      };
+    } catch {
+      const raw = await request<any>('/users/me');
+      return {
+        ...raw,
+        name: raw.name || raw.fullName || 'Foydalanuvchi',
+        avatarUrl: raw.avatarUrl || raw.profileImage,
+      };
+    }
   },
 
   // Media
@@ -340,7 +396,17 @@ export const api = {
 
   // Dictionary / Word Translation
   async translateWord(word: string, sourceLang = 'en', targetLang = 'uz'): Promise<WordTranslationResult> {
-    return await request(`/word/translate?word=${encodeURIComponent(word)}&sourceLang=${sourceLang}&targetLang=${targetLang}`);
+    return await request(`/word/translate?text=${encodeURIComponent(word)}&word=${encodeURIComponent(word)}&sourceLang=${sourceLang}&targetLang=${targetLang}`);
+  },
+
+  async translateSentence(text: string, sourceLang = 'en', targetLang = 'uz'): Promise<{ original?: string; translation: string }> {
+    try {
+      return await request(`/word/translate-sentence?text=${encodeURIComponent(text)}&sourceLang=${sourceLang}&targetLang=${targetLang}`);
+    } catch {
+      // Fallback to translateWord endpoint
+      const res = await request<any>(`/word/translate?text=${encodeURIComponent(text)}&word=${encodeURIComponent(text)}&sourceLang=${sourceLang}&targetLang=${targetLang}`);
+      return { original: text, translation: res.translation };
+    }
   },
 
   async saveWord(payload: { word: string; translation: string; exampleSentence?: string; level?: string }): Promise<SavedWordItem> {

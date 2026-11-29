@@ -84,8 +84,11 @@ export default function WordPopup({ word, onClose }: WordPopupProps) {
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-500" />
-            <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Interaktiv Lug'at</span>
+            <Sparkles className="w-4 h-4 text-emerald-500" />
+            <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Interaktiv Lug'at</span>
+            <span className="text-[10px] bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 font-extrabold px-2 py-0.5 rounded-full">
+              🎁 BEPUL
+            </span>
           </div>
           <button 
             onClick={onClose}
@@ -167,6 +170,9 @@ export default function WordPopup({ word, onClose }: WordPopupProps) {
                   </>
                 )}
               </button>
+              <p className="text-[11px] text-center text-slate-400 dark:text-slate-500 pt-2 flex items-center justify-center gap-1 font-medium">
+                <span>🎁</span> Barcha so'zlar tarjimasi va shaxsiy lug'at — 100% bepul
+              </p>
             </div>
           </div>
         ) : null}

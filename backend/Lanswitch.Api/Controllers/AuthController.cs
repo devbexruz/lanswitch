@@ -155,9 +155,12 @@ public class AuthController : ControllerBase
             user = new
             {
                 user.Id,
+                name = user.FullName,
                 user.FullName,
+                user.Username,
                 user.TelegramId,
                 user.ProfileImage,
+                avatarUrl = user.AvatarUrl ?? user.ProfileImage,
                 user.NativeLanguageId,
                 user.Role,
                 user.IsAdmin,
@@ -171,12 +174,71 @@ public class AuthController : ControllerBase
         });
     }
 
-    [HttpGet("redirect")]
-    public IActionResult RedirectToFrontend([FromQuery] string token)
+    [HttpGet("me")]
+    public async Task<IActionResult> GetMe()
     {
-        // Telegram bot localhost ssilkalarni qabul qilmaydi, shuning uchun API orqali redirect qilamiz
+        var userIdString = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                           ?? User.FindFirst("id")?.Value
+                           ?? User.FindFirst("sub")?.Value;
+
+        long userId = 0;
+        if (!string.IsNullOrEmpty(userIdString) && long.TryParse(userIdString, out var parsedId))
+        {
+            userId = parsedId;
+        }
+        else
+        {
+            var refreshToken = Request.Cookies["RefreshToken"];
+            if (!string.IsNullOrEmpty(refreshToken))
+            {
+                var hash = _authService.HashRefreshToken(refreshToken);
+                var session = await _sessionRepository.FirstOrDefaultAsync(s => s.RefreshTokenHash == hash && s.IsActive);
+                if (session != null && session.RefreshTokenExpiryTime > DateTime.UtcNow)
+                {
+                    userId = session.UserId;
+                }
+            }
+        }
+
+        if (userId <= 0)
+        {
+            return Unauthorized(new { message = "Tasdiqlanmagan foydalanuvchi" });
+        }
+
+        var user = await _userRepository.GetByIdAsync(userId);
+        if (user == null)
+        {
+            return NotFound(new { message = "Foydalanuvchi topilmadi" });
+        }
+
+        return Ok(new
+        {
+            user.Id,
+            name = user.FullName,
+            user.FullName,
+            user.Username,
+            user.TelegramId,
+            user.ProfileImage,
+            avatarUrl = user.AvatarUrl ?? user.ProfileImage,
+            user.NativeLanguageId,
+            user.Role,
+            user.IsAdmin,
+            user.IsPremium,
+            user.PremiumPlanType,
+            user.PremiumExpiresAt,
+            user.SubscribersCount,
+            user.FollowingCount,
+            user.CreatedAt
+        });
+    }
+
+    [HttpGet("redirect")]
+    public IActionResult RedirectToFrontend([FromQuery] string token, [FromQuery] string? redirect = null)
+    {
         string front_url = _configuration.GetValue<string>("Frontend:Host", "lanswitch.developerlogic.uz");
-        return Redirect($"https://{front_url}/auth/login?token={token}");
+        var target = $"https://{front_url}/auth/login?token={token}";
+        if (!string.IsNullOrEmpty(redirect)) target += $"&redirect={Uri.EscapeDataString(redirect)}";
+        return Redirect(target);
     }
 
     [HttpPost("magic-login")]
@@ -227,12 +289,20 @@ public class AuthController : ControllerBase
             accessToken = accessToken,
             user = new {
                 user.Id,
+                name = user.FullName,
                 user.FullName,
+                user.Username,
                 user.TelegramId,
                 user.ProfileImage,
+                avatarUrl = user.AvatarUrl ?? user.ProfileImage,
                 user.NativeLanguageId,
                 user.Role,
                 user.IsAdmin,
+                user.IsPremium,
+                user.PremiumPlanType,
+                user.PremiumExpiresAt,
+                user.SubscribersCount,
+                user.FollowingCount,
                 user.CreatedAt
             }
         });

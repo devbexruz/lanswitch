@@ -30,18 +30,20 @@ public class WordController : ControllerBase
 
     [HttpGet("translate")]
     public async Task<IActionResult> TranslateWord(
-        [FromQuery] string text,
+        [FromQuery] string? text = null,
+        [FromQuery] string? word = null,
         [FromQuery] long? languageId = null,
         [FromQuery] long? mediaId = null)
     {
-        if (string.IsNullOrWhiteSpace(text)) return BadRequest(new { message = "So'z kiritilmagan" });
+        var rawText = !string.IsNullOrWhiteSpace(text) ? text : word;
+        if (string.IsNullOrWhiteSpace(rawText)) return BadRequest(new { message = "So'z kiritilmagan" });
 
         if (mediaId.HasValue && mediaId.Value > 0)
         {
             await _popularityService.RecordWordLookupAsync(mediaId.Value);
         }
 
-        var wordText = text.Trim().ToLower();
+        var wordText = rawText.Trim().ToLower();
         bool isCyrillic = System.Text.RegularExpressions.Regex.IsMatch(wordText, @"\p{IsCyrillic}");
         long resolvedLanguageId = languageId ?? (isCyrillic ? 3 : 2);
         string sourceLang = resolvedLanguageId == 3 ? "ru" : "en";
@@ -77,5 +79,22 @@ public class WordController : ControllerBase
         await _wordTranslateRepo.AddAsync(newTranslate);
 
         return Ok(new { word = wordText, translation = aiTranslation });
+    }
+
+    [HttpGet("translate-sentence")]
+    public async Task<IActionResult> TranslateSentence(
+        [FromQuery] string text,
+        [FromQuery] string? sourceLang = "en",
+        [FromQuery] long? mediaId = null)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return BadRequest(new { message = "Matn kiritilmagan" });
+
+        if (mediaId.HasValue && mediaId.Value > 0)
+        {
+            await _popularityService.RecordWordLookupAsync(mediaId.Value);
+        }
+
+        var translation = await _geminiService.TranslateWordAsync(text.Trim(), sourceLang ?? "en");
+        return Ok(new { original = text, translation });
     }
 }

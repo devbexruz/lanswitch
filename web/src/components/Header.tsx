@@ -193,9 +193,9 @@ export default function Header({ isSidebarExpanded, toggleSidebar, openUploadMod
             >
               <div className="w-8 h-8 rounded-full bg-blue-600 text-white font-bold flex items-center justify-center text-xs overflow-hidden shadow-xs">
                 {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.name} className="w-full h-full object-cover" />
+                  <img src={user.avatarUrl} alt={user.name || user.fullName || 'User'} className="w-full h-full object-cover" />
                 ) : (
-                  user.name.charAt(0).toUpperCase()
+                  (user.name || user.fullName || 'U').charAt(0).toUpperCase()
                 )}
               </div>
             </button>
@@ -203,7 +203,7 @@ export default function Header({ isSidebarExpanded, toggleSidebar, openUploadMod
             {isProfileOpen && (
               <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-2xl py-2 z-50">
                 <div className="px-4 py-2 border-b border-slate-100 dark:border-slate-700">
-                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{user.name}</p>
+                  <p className="font-bold text-sm text-slate-900 dark:text-white truncate">{user.name || user.fullName || 'Foydalanuvchi'}</p>
                   <p className="text-xs text-slate-400 truncate">@{user.username || 'user'}</p>
                   {user.isPremium && (
                     <span className="inline-flex items-center gap-1 mt-1.5 text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300">

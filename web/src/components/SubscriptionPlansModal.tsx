@@ -1,3 +1,5 @@
+'use client';
+
 import React, { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import './SubscriptionPlansModal.css';
@@ -38,6 +40,11 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
   onClose,
   onSubscriptionUpdated
 }) => {
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const [plans, setPlans] = useState<Plan[]>([]);
   const [userData, setUserData] = useState<any>(null);
   const [mySubscription, setMySubscription] = useState<any>(null);
@@ -369,7 +376,7 @@ const SubscriptionPlansModal: React.FC<SubscriptionPlansModalProps> = ({
     onClose();
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || !mounted || typeof document === 'undefined') return null;
 
   return createPortal(
     <div className="subscription-modal-overlay" onClick={handleModalClose}>

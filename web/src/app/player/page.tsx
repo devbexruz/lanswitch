@@ -11,6 +11,7 @@ import WordPopup from '../../components/WordPopup';
 import AddToPlaylistModal from '../../components/AddToPlaylistModal';
 import YouTubeIcon from '../../components/YouTubeIcon';
 import ErrorScreen from '../../components/ErrorScreen';
+import SubscriptionPlansModal from '../../components/SubscriptionPlansModal';
 import { 
   Play, 
   Pause, 
@@ -39,7 +40,10 @@ import {
   Copy,
   Tv,
   GraduationCap,
-  Layers
+  Layers,
+  Crown,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -85,6 +89,14 @@ export function PlayerContent() {
 
   // Word translation modal
   const [selectedWord, setSelectedWord] = useState<string | null>(null);
+
+  // Free Sentence Translations & Dialogues View
+  const [sentenceTranslations, setSentenceTranslations] = useState<Record<number, string>>({});
+  const [isTranslatingSub, setIsTranslatingSub] = useState(false);
+  const [showDialogueTranslations, setShowDialogueTranslations] = useState(true);
+
+  // Subscription / Premium Plans Modal
+  const [isSubscriptionModalOpen, setIsSubscriptionModalOpen] = useState(false);
 
   // Add to playlist modal
   const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
@@ -258,10 +270,11 @@ export function PlayerContent() {
     }
 
     // Extract translation
+    const cachedTranslation = currentSub ? sentenceTranslations[currentSub.id] : null;
     const transMatch = raw.match(/Tarjima:\s*["“]?([^"”\n]+)["”]?/i) 
       || raw.match(/["“]([^"”]+)["”]\s+degan\s+ma'noni/i)
       || raw.match(/["“]([^"”]+)["”]/);
-    const translation = transMatch ? transMatch[1].trim() : (currentSub.translation || null);
+    const translation = cachedTranslation || (transMatch ? transMatch[1].trim() : (currentSub.translation || null));
 
     // Extract grammar note
     const grammarMatch = raw.match(/Grammatik\s+tahlil:\s*([\s\S]+?)(?=\n\n|$)/i);
@@ -277,7 +290,34 @@ export function PlayerContent() {
       grammarNote,
       fullAnalysis: raw
     };
-  }, [currentSub]);
+  }, [currentSub, sentenceTranslations]);
+
+  // Free auto-translate for focused subtitle
+  useEffect(() => {
+    if (!currentSub || !currentSub.text) return;
+    if (currentSub.translation || sentenceTranslations[currentSub.id]) return;
+
+    let isMounted = true;
+    const fetchFreeTranslation = async () => {
+      try {
+        setIsTranslatingSub(true);
+        const res = await api.translateSentence(currentSub.text);
+        if (isMounted && res?.translation) {
+          setSentenceTranslations(prev => ({
+            ...prev,
+            [currentSub.id]: res.translation
+          }));
+        }
+      } catch (err) {
+        console.warn('Free sentence translation failed:', err);
+      } finally {
+        if (isMounted) setIsTranslatingSub(false);
+      }
+    };
+
+    fetchFreeTranslation();
+    return () => { isMounted = false; };
+  }, [currentSub?.id, currentSub?.text]);
 
   // Sentence Words with individual translations
   const sentenceWords = useMemo(() => {
@@ -1140,19 +1180,30 @@ export function PlayerContent() {
               </p>
             </div>
 
-            {/* Qisqacha Mazmun: Tarjima & Qisqa Grammatika */}
-            {(summaryData.translation || summaryData.grammarNote) && (
-              <div className="space-y-2.5 p-3 rounded-2xl bg-blue-50/60 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/40">
-                {summaryData.translation && (
-                  <div className="flex items-start gap-2 text-xs sm:text-sm">
+            {/* Qisqacha Mazmun: O'zbekcha Tarjima (100% BEPUL) & Grammatika */}
+            {(summaryData.translation || summaryData.grammarNote || isTranslatingSub) && (
+              <div className="space-y-2 p-3 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200/80 dark:border-emerald-900/40">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900 dark:text-emerald-300">
                     <span className="text-base leading-none">🇺🇿</span>
-                    <span className="font-semibold text-blue-950 dark:text-blue-200">
-                      «{summaryData.translation}»
+                    <span>O'zbekcha Tarjima</span>
+                    <span className="text-[10px] bg-emerald-500 text-white font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs">
+                      BEPUL
                     </span>
                   </div>
+                  {isTranslatingSub && (
+                    <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium animate-pulse">
+                      Tarjima qilinmoqda...
+                    </span>
+                  )}
+                </div>
+                {summaryData.translation && (
+                  <p className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-relaxed">
+                    «{summaryData.translation}»
+                  </p>
                 )}
                 {summaryData.grammarNote && (
-                  <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 pt-1.5 border-t border-blue-100/80 dark:border-blue-900/40">
+                  <div className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 pt-1.5 border-t border-emerald-200/50 dark:border-emerald-900/40">
                     <span className="text-base leading-none">🎯</span>
                     <div className="leading-relaxed">
                       <ReactMarkdown>{summaryData.grammarNote}</ReactMarkdown>
@@ -1165,9 +1216,14 @@ export function PlayerContent() {
             {/* Gapdagi So'zlar (Sentence Words Grid) */}
             {sentenceWords.length > 0 && (
               <div className="space-y-2">
-                <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                  <span>🔤</span> Gapdagi so'zlar:
-                </span>
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                    <span>🔤</span> Gapdagi so'zlar:
+                  </span>
+                  <span className="text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    ✓ Bepul tarjima
+                  </span>
+                </div>
                 <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto no-scrollbar">
                   {sentenceWords.map((sw, idx) => (
                     <button
@@ -1188,34 +1244,73 @@ export function PlayerContent() {
               </div>
             )}
 
-            {/* Launch AI Tutor Button */}
-            <button
-              onClick={() => handleOpenAiTutor()}
-              className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:opacity-95 text-white transition shadow-md group"
-            >
-              <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
-                <Sparkles className="w-4 h-4 text-amber-300 animate-spin group-hover:rotate-180 transition-transform duration-500" />
-                <span>AI Ustoz Bilan Tahlil</span>
+            {/* Launch AI Tutor Button (PREMIUM) */}
+            <div className="space-y-1.5 pt-1">
+              <button
+                onClick={() => handleOpenAiTutor()}
+                className="w-full flex items-center justify-between p-3.5 rounded-2xl bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:opacity-95 text-white transition shadow-md group relative overflow-hidden"
+              >
+                <div className="flex items-center gap-2 font-bold text-xs sm:text-sm">
+                  <Sparkles className="w-4 h-4 text-amber-300 animate-spin group-hover:rotate-180 transition-transform duration-500" />
+                  <span>AI Ustoz Bilan Tahlil</span>
+                  <span className="text-[10px] bg-amber-400 text-slate-900 font-black px-2 py-0.5 rounded-full uppercase tracking-wider shadow-xs flex items-center gap-1">
+                    <Crown className="w-3 h-3" />
+                    <span>PREMIUM</span>
+                  </span>
+                </div>
+                <span className="text-xs bg-white/20 backdrop-blur-xs px-2.5 py-1 rounded-full font-bold">
+                  Interaktiv Chat ➔
+                </span>
+              </button>
+              <div className="flex items-center justify-between px-2 text-[11px] text-slate-500">
+                <span className="flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
+                  <span>✓</span> So'z & gap tarjimalari — 100% bepul
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsSubscriptionModalOpen(true)}
+                  className="flex items-center gap-1 text-amber-600 dark:text-amber-400 font-bold hover:underline cursor-pointer"
+                >
+                  <Crown className="w-3 h-3 text-amber-500" />
+                  <span>Premium Tariflar</span>
+                </button>
               </div>
-              <span className="text-xs bg-white/20 backdrop-blur-xs px-2.5 py-1 rounded-full font-bold">
-                Interaktiv Chat ➔
-              </span>
-            </button>
+            </div>
           </div>
 
           {/* Full Interactive Dialogue Transcript List */}
           <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 shadow-xs">
             <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2 mb-3">
-              <h3 className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
-                <Subtitles className="w-4 h-4 text-blue-600" />
-                <span>Barcha Dialoglar ({subtitles.length})</span>
-              </h3>
-              {isSubtitlesLoading && (
-                <div className="flex items-center gap-1.5 text-xs text-blue-600 font-medium">
-                  <span className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                  <span className="text-[11px]">Subtitr yuklanmoqda...</span>
-                </div>
-              )}
+              <div className="flex items-center gap-2">
+                <h3 className="font-extrabold text-xs sm:text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Subtitles className="w-4 h-4 text-blue-600" />
+                  <span>Barcha Dialoglar ({subtitles.length})</span>
+                </h3>
+                <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 font-bold px-2 py-0.5 rounded-full border border-emerald-200 dark:border-emerald-800">
+                  🎁 BEPUL
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDialogueTranslations(!showDialogueTranslations)}
+                  className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold transition ${
+                    showDialogueTranslations
+                      ? 'bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-400 border border-blue-200 dark:border-blue-800'
+                      : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                  title="Barcha dialoglar tarjimasini ko'rsatish/yashirish"
+                >
+                  {showDialogueTranslations ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  <span className="text-[11px]">{showDialogueTranslations ? "Tarjima ochiq" : "Tarjima"}</span>
+                </button>
+                {isSubtitlesLoading && (
+                  <div className="flex items-center gap-1.5 text-xs text-blue-600 font-medium">
+                    <span className="w-3 h-3 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                    <span className="text-[11px]">Subtitr yuklanmoqda...</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             <div 
@@ -1278,9 +1373,16 @@ export function PlayerContent() {
                       <span className="font-mono text-[10px] text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/40 px-1.5 py-0.5 rounded-md shrink-0 mt-0.5">
                         {formatSecondsToMMSS(sub.startTimeSeconds)}
                       </span>
-                      <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug flex-1">
-                        {sub.text}
-                      </p>
+                      <div className="flex-1 space-y-0.5">
+                        <p className="text-xs text-slate-800 dark:text-slate-200 leading-snug">
+                          {sub.text}
+                        </p>
+                        {showDialogueTranslations && (sub.translation || sentenceTranslations[sub.id]) && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-400 font-medium leading-snug">
+                            {sub.translation || sentenceTranslations[sub.id]}
+                          </p>
+                        )}
+                      </div>
                     </div>
                   );
                 })
@@ -1352,6 +1454,25 @@ export function PlayerContent() {
                 className="p-1.5 rounded-full hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-500 transition"
               >
                 <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Premium Announcement Banner */}
+            <div className="bg-gradient-to-r from-amber-500/15 via-purple-500/10 to-blue-500/15 border-b border-amber-500/20 px-5 py-2.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="px-2 py-0.5 rounded-lg bg-amber-400 text-slate-950 font-black text-[10px] shadow-xs flex items-center gap-1 shrink-0">
+                  <Crown className="w-3 h-3" /> PREMIUM
+                </span>
+                <span className="text-xs text-slate-700 dark:text-slate-300">
+                  Lug'at va oddiy tarjimalar <strong className="text-emerald-600 dark:text-emerald-400 font-bold">100% bepul</strong>. AI chuqur tahlil va repetitorlik esa Premium funksiya!
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSubscriptionModalOpen(true)}
+                className="shrink-0 px-3 py-1 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white font-bold text-xs shadow-xs transition"
+              >
+                Tariflar ➔
               </button>
             </div>
 
@@ -1536,6 +1657,12 @@ export function PlayerContent() {
           onClose={() => setIsPlaylistModalOpen(false)}
         />
       )}
+
+      {/* Premium Subscription Plans Modal */}
+      <SubscriptionPlansModal
+        isOpen={isSubscriptionModalOpen}
+        onClose={() => setIsSubscriptionModalOpen(false)}
+      />
 
     </div>
   );
