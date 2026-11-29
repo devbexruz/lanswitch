@@ -180,6 +180,35 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
             catch {}
         }
 
+        // 3.6. Fetch full structured description from Innertube Next
+        if (string.IsNullOrWhiteSpace(details.Description) || details.Description.StartsWith("Enjoy the videos"))
+        {
+            await FetchFromInnertubeNextAsync(ytId, details);
+        }
+
+        // 3.7. Fetch exact duration from YouTube search
+        if (details.DurationSeconds == 0)
+        {
+            await FetchDurationFromSearchAsync(ytId, details);
+        }
+
+        // 3.8. Ensure all hashtags from description are indexed
+        if (!string.IsNullOrWhiteSpace(details.Description))
+        {
+            var hashMatches = Regex.Matches(details.Description, @"#([a-zA-Z0-9_\u0400-\u04FF]+)");
+            foreach (Match hm in hashMatches)
+            {
+                var tag = hm.Groups[1].Value.Trim();
+                if (!string.IsNullOrWhiteSpace(tag))
+                {
+                    if (!details.Hashtags.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                        details.Hashtags.Add(tag);
+                    if (!details.Keywords.Contains(tag, StringComparer.OrdinalIgnoreCase))
+                        details.Keywords.Add(tag);
+                }
+            }
+        }
+
         // 4. Download and upload thumbnail to Cloudflare R2
         try
         {
@@ -521,6 +550,95 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
         await _popularityService.EnqueueMediaEmbeddingJobsAsync(media.Id, includeSubtitles: false);
 
         return media;
+    }
+
+    private async Task FetchFromInnertubeNextAsync(string ytId, YouTubeVideoDetails details)
+    {
+        try
+        {
+            var reqObj = new
+            {
+                videoId = ytId,
+                context = new
+                {
+                    client = new
+                    {
+                        clientName = "WEB",
+                        clientVersion = "2.20240306.01.00",
+                        hl = "en"
+                    }
+                }
+            };
+            var content = new StringContent(JsonSerializer.Serialize(reqObj), System.Text.Encoding.UTF8, "application/json");
+            var res = await _httpClient.PostAsync("https://www.youtube.com/youtubei/v1/next", content);
+            if (res.IsSuccessStatusCode)
+            {
+                var jsonStr = await res.Content.ReadAsStringAsync();
+                using var doc = JsonDocument.Parse(jsonStr);
+
+                if (doc.RootElement.TryGetProperty("engagementPanels", out var panels) && panels.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var panel in panels.EnumerateArray())
+                    {
+                        if (panel.TryGetProperty("engagementPanelSectionListRenderer", out var secList) &&
+                            secList.TryGetProperty("panelIdentifier", out var pId) &&
+                            pId.GetString() == "engagement-panel-structured-description")
+                        {
+                            if (secList.TryGetProperty("content", out var cObj) &&
+                                cObj.TryGetProperty("structuredDescriptionContentRenderer", out var structDesc) &&
+                                structDesc.TryGetProperty("items", out var items) &&
+                                items.ValueKind == JsonValueKind.Array)
+                            {
+                                foreach (var item in items.EnumerateArray())
+                                {
+                                    if (item.TryGetProperty("expandableVideoDescriptionBodyRenderer", out var body))
+                                    {
+                                        if (body.TryGetProperty("attributedDescriptionBodyText", out var attr) &&
+                                            attr.TryGetProperty("content", out var cVal) &&
+                                            !string.IsNullOrWhiteSpace(cVal.GetString()))
+                                        {
+                                            details.Description = cVal.GetString()!.Trim();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed fetching description via Innertube next for {YtId}", ytId);
+        }
+    }
+
+    private async Task FetchDurationFromSearchAsync(string ytId, YouTubeVideoDetails details)
+    {
+        try
+        {
+            var searchItems = await SearchYouTubeAsync(ytId, 5);
+            var match = searchItems.FirstOrDefault(i => string.Equals(i.Id, ytId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                if (match.DurationSeconds > 0)
+                {
+                    details.DurationSeconds = match.DurationSeconds;
+                }
+                if (details.Title.StartsWith("YouTube Video (") && !string.IsNullOrWhiteSpace(match.Title))
+                {
+                    details.Title = match.Title;
+                }
+                if (details.ChannelName == "YouTube" && !string.IsNullOrWhiteSpace(match.Channel))
+                {
+                    details.ChannelName = match.Channel;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed fetching duration from search for {YtId}", ytId);
+        }
     }
 
     private static int ParseDurationSeconds(string? durationText)
