@@ -35,6 +35,7 @@ export interface MediaItem {
   level?: string; // A1, A2, B1, B2, C1, C2
   language?: string;
   durationalMinutes?: number;
+  durationSeconds?: number;
   viewsCount?: number;
   likesCount?: number;
   createdAt: string;
@@ -43,6 +44,12 @@ export interface MediaItem {
   creatorAvatar?: string;
   isLikedByCurrentUser?: boolean;
   tags?: string[];
+  playlists?: {
+    playlistId: number;
+    title: string;
+    type: 'Serial' | 'Tutorial' | 'Playlist';
+    orderIndex: number;
+  }[];
 }
 
 export interface Gap {
@@ -354,11 +361,37 @@ export const api = {
     if (params?.page) query.set('page', params.page.toString());
     if (params?.pageSize) query.set('pageSize', params.pageSize.toString());
 
-    return await request(`/playlists?${query.toString()}`);
+    const res: any = await request(`/playlists?${query.toString()}`);
+    const rawList: any[] = Array.isArray(res) ? res : (res.items || []);
+    const items: PlaylistDto[] = rawList.map(p => ({
+      ...p,
+      creatorName: p.creatorFullName || p.creatorName,
+      creatorAvatar: p.creatorAvatarUrl || p.creatorAvatar
+    }));
+
+    return {
+      items,
+      totalCount: Array.isArray(res) ? res.length : (res.totalCount || items.length)
+    };
   },
 
   async getPlaylist(id: number | string): Promise<PlaylistDto> {
-    return await request(`/playlists/${id}`);
+    const res: any = await request(`/playlists/${id}`);
+    return {
+      ...res,
+      creatorName: res.creatorFullName || res.creatorName,
+      creatorAvatar: res.creatorAvatarUrl || res.creatorAvatar,
+      items: (res.items || []).map((i: any) => ({
+        ...i,
+        media: i.media ? {
+          ...i.media,
+          token: i.media.token,
+          creatorName: i.media.creatorFullName || i.media.creatorName,
+          youtubeId: i.media.youTubeVideoId || i.media.youtubeId,
+          thumbnailUrl: i.media.thumbnailUrl || (i.media.youTubeVideoId ? `https://i.ytimg.com/vi/${i.media.youTubeVideoId}/hqdefault.jpg` : undefined)
+        } : null
+      }))
+    };
   },
 
   async createPlaylist(payload: {

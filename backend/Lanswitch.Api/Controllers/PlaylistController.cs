@@ -133,6 +133,7 @@ public class PlaylistController : ControllerBase
                 Media = i.Media == null ? null : new
                 {
                     i.Media.Id,
+                    i.Media.Token,
                     Title = !string.IsNullOrWhiteSpace(i.CustomTitle) ? i.CustomTitle : i.Media.Title,
                     OriginalTitle = i.Media.Title,
                     i.Media.Description,

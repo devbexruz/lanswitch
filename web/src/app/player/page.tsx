@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } fr
 import Link from 'next/link';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
-import { api, MediaItem, SubtitleItem, MediaChatMessage } from '../../utils/api';
+import { api, MediaItem, SubtitleItem, MediaChatMessage, PlaylistDto } from '../../utils/api';
 import { formatSecondsToMMSS } from '../../utils/timeUtils';
 import { useAuth } from '../../context/AuthContext';
 import WordPopup from '../../components/WordPopup';
@@ -36,7 +36,10 @@ import {
   Film,
   Subtitles,
   HelpCircle,
-  Copy
+  Copy,
+  Tv,
+  GraduationCap,
+  Layers
 } from 'lucide-react';
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
@@ -96,6 +99,11 @@ export function PlayerContent() {
   const [isAiThinking, setIsAiThinking] = useState(false);
   const chatBottomRef = useRef<HTMLDivElement | null>(null);
 
+  // Playlist / Serial & Episode State
+  const [currentPlaylist, setCurrentPlaylist] = useState<PlaylistDto | null>(null);
+  const [isEpisodesOpen, setIsEpisodesOpen] = useState(false);
+  const [rightColumnTab, setRightColumnTab] = useState<'subtitles' | 'playlist'>('subtitles');
+
   // Element refs
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const playerContainerRef = useRef<HTMLDivElement | null>(null);
@@ -122,12 +130,34 @@ export function PlayerContent() {
       if (m.durationalMinutes) {
         setDuration(m.durationalMinutes * 60);
       }
+
+      // If media belongs to a serial, tutorial or playlist, fetch full playlist items
+      if (m.playlists && m.playlists.length > 0) {
+        try {
+          const pl = await api.getPlaylist(m.playlists[0].playlistId);
+          setCurrentPlaylist(pl);
+        } catch {
+          setCurrentPlaylist(null);
+        }
+      } else {
+        setCurrentPlaylist(null);
+      }
     } catch (e) {
       console.warn('Failed to load media:', e);
     } finally {
       setIsLoading(false);
     }
   };
+
+  // Playlist items and current episode index calculation
+  const playlistItems = useMemo(() => currentPlaylist?.items || [], [currentPlaylist]);
+  const currentItemIdx = useMemo(() => {
+    if (!playlistItems.length || !media) return -1;
+    return playlistItems.findIndex(it => it.mediaId === media.id || (media.token && it.media?.token === media.token));
+  }, [playlistItems, media]);
+
+  const prevEpisode = currentItemIdx > 0 ? playlistItems[currentItemIdx - 1] : null;
+  const nextEpisode = currentItemIdx >= 0 && currentItemIdx < playlistItems.length - 1 ? playlistItems[currentItemIdx + 1] : null;
 
   const loadSubtitles = async (id: string | number) => {
     try {
@@ -526,6 +556,132 @@ export function PlayerContent() {
         {/* Left Column (Video Player + Media Info) */}
         <div className="lg:col-span-8 space-y-4">
           
+          {/* Series / Playlist Ribbon Bar */}
+          {currentPlaylist && (
+            <div className="flex flex-wrap items-center justify-between gap-3 p-3 bg-gradient-to-r from-slate-900 via-blue-950 to-indigo-950 text-white rounded-2xl border border-white/10 shadow-lg">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider ${
+                  currentPlaylist.type === 'Serial' ? 'bg-purple-600 text-white' :
+                  currentPlaylist.type === 'Tutorial' ? 'bg-emerald-600 text-white' : 'bg-blue-600 text-white'
+                }`}>
+                  {currentPlaylist.type}
+                </span>
+
+                <Link
+                  href={`/playlists/detail?id=${currentPlaylist.id}`}
+                  className="font-bold text-xs sm:text-sm text-white hover:text-blue-300 transition truncate max-w-xs sm:max-w-md"
+                >
+                  {currentPlaylist.title}
+                </Link>
+
+                {currentItemIdx >= 0 && (
+                  <span className="text-[11px] font-semibold text-slate-300 shrink-0">
+                    • {currentItemIdx + 1}-qism ({playlistItems.length} tadan)
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {prevEpisode && (
+                  <Link
+                    href={`/video/${prevEpisode.media?.token || prevEpisode.mediaId}`}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs transition"
+                    title={`Oldingi qism: ${prevEpisode.media?.title || ''}`}
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Oldingi qism</span>
+                  </Link>
+                )}
+
+                {nextEpisode && (
+                  <Link
+                    href={`/video/${nextEpisode.media?.token || nextEpisode.mediaId}`}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-600 hover:bg-blue-500 text-white font-bold text-xs transition shadow-md"
+                    title={`Keyingi qism: ${nextEpisode.media?.title || ''}`}
+                  >
+                    <span>Keyingi qism</span>
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </Link>
+                )}
+
+                <button
+                  onClick={() => setIsEpisodesOpen(!isEpisodesOpen)}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full font-bold text-xs transition border ${
+                    isEpisodesOpen
+                      ? 'bg-white text-slate-900 border-white shadow-xs'
+                      : 'bg-white/5 hover:bg-white/15 text-slate-200 border-white/20'
+                  }`}
+                  title="Barcha qismlar ro'yxatini ko'rish"
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Qismlar ({playlistItems.length})</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Expandable Episodes Drawer / Grid */}
+          {currentPlaylist && isEpisodesOpen && playlistItems.length > 0 && (
+            <div className="p-4 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-xl space-y-3 animate-fadeIn">
+              <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                <h3 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                  <Tv className="w-4 h-4 text-blue-600" />
+                  <span>{currentPlaylist.title} - Barcha qismlar ({playlistItems.length})</span>
+                </h3>
+                <button
+                  onClick={() => setIsEpisodesOpen(false)}
+                  className="p-1 rounded-full text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 max-h-[380px] overflow-y-auto pr-1">
+                {playlistItems.map((item, idx) => {
+                  const m = item.media;
+                  if (!m) return null;
+                  const isCurrent = item.mediaId === media?.id || (media?.token && m.token === media?.token);
+                  const thumb = m.thumbnailUrl || (m.youtubeId ? `https://i.ytimg.com/vi/${m.youtubeId}/hqdefault.jpg` : '/placeholder_video.png');
+
+                  return (
+                    <Link
+                      key={item.id}
+                      href={`/video/${m.token || m.id}`}
+                      className={`group relative rounded-2xl overflow-hidden border p-2 flex flex-col transition ${
+                        isCurrent
+                          ? 'border-blue-600 bg-blue-50/60 dark:bg-blue-950/40 ring-2 ring-blue-600/30 shadow-md'
+                          : 'border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 hover:border-blue-400'
+                      }`}
+                    >
+                      <div className="relative aspect-video rounded-xl overflow-hidden bg-black shrink-0">
+                        <img src={thumb} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                        <div className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-full bg-black/70 backdrop-blur-xs text-[10px] font-black text-white">
+                          #{idx + 1}
+                        </div>
+                        {isCurrent && (
+                          <div className="absolute inset-0 bg-blue-600/60 backdrop-blur-xs flex items-center justify-center text-white text-xs font-bold gap-1">
+                            <Play className="w-4 h-4 fill-white animate-pulse" />
+                            <span>Ijro</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-2 min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-white truncate group-hover:text-blue-600 transition">
+                          {m.title}
+                        </p>
+                        <div className="flex items-center justify-between text-[10px] text-slate-400 mt-0.5">
+                          <span>{item.orderIndex}-qism</span>
+                          <span>{formatSecondsToMMSS(m.durationSeconds || 0)}</span>
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           {/* Video Container with Overlaid Subtitles */}
           <div 
             ref={playerContainerRef}
@@ -714,14 +870,117 @@ export function PlayerContent() {
 
         </div>
 
-        {/* Right Column: Comprehensive Subtitle Analysis Panel */}
+        {/* Right Column: Subtitles / Episodes Queue */}
         <div className="lg:col-span-4 space-y-4">
           
-          {/* Main Focus Card ("Jonli Tahlil - Subtitrlar") */}
-          <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs space-y-4">
-            
-            {/* Header: Counter, Replay, Prev/Next */}
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+          {/* YouTube-Style Filter / Tab Pills */}
+          <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+            <button
+              onClick={() => setRightColumnTab('subtitles')}
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                rightColumnTab === 'subtitles'
+                  ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Subtitles className="w-3.5 h-3.5" />
+              <span>Subtitr & Tahlil</span>
+            </button>
+
+            {currentPlaylist && (
+              <button
+                onClick={() => setRightColumnTab('playlist')}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold transition whitespace-nowrap ${
+                  rightColumnTab === 'playlist'
+                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900 shadow-sm'
+                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Tv className="w-3.5 h-3.5" />
+                <span>Qismlar ({playlistItems.length})</span>
+              </button>
+            )}
+
+            <button
+              onClick={() => handleOpenAiTutor()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:opacity-90 transition whitespace-nowrap shadow-xs ml-auto"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+              <span>AI Chat</span>
+            </button>
+          </div>
+
+          {/* Playlist Episodes Queue (Shown when playlist tab selected) */}
+          {rightColumnTab === 'playlist' && currentPlaylist && (
+            <div className="space-y-2 animate-fadeIn">
+              <div className="p-3.5 bg-gradient-to-r from-slate-900 to-blue-950 text-white rounded-2xl flex items-center justify-between shadow-md">
+                <div>
+                  <h3 className="font-extrabold text-sm">{currentPlaylist.title}</h3>
+                  <p className="text-[11px] text-slate-300 mt-0.5">{currentPlaylist.type} • {playlistItems.length} ta qism</p>
+                </div>
+                <Link
+                  href={`/playlists/detail?id=${currentPlaylist.id}`}
+                  className="text-xs text-blue-400 hover:text-blue-300 font-bold hover:underline"
+                >
+                  To'plam ➔
+                </Link>
+              </div>
+
+              <div className="space-y-2 max-h-[calc(100vh-14rem)] overflow-y-auto no-scrollbar pr-0.5">
+                {playlistItems.map((item, idx) => {
+                  const m = item.media;
+                  if (!m) return null;
+                  const isCurrent = item.mediaId === media?.id || (media?.token && m.token === media?.token);
+                  const thumb = m.thumbnailUrl || (m.youtubeId ? `https://i.ytimg.com/vi/${m.youtubeId}/hqdefault.jpg` : '/placeholder_video.png');
+
+                  return (
+                    <Link
+                      key={item.id}
+                      href={`/video/${m.token || m.id}`}
+                      className={`group flex items-center gap-3 p-2.5 rounded-2xl border transition ${
+                        isCurrent
+                          ? 'border-blue-600 bg-blue-50/70 dark:bg-blue-950/40 ring-2 ring-blue-600/30 shadow-md'
+                          : 'border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-blue-400'
+                      }`}
+                    >
+                      <div className="relative w-28 sm:w-32 aspect-video rounded-xl overflow-hidden bg-black shrink-0">
+                        <img src={thumb} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                        <div className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-sm bg-black/80 text-[10px] font-mono font-bold text-white">
+                          {formatSecondsToMMSS(m.durationSeconds || 0)}
+                        </div>
+                        {isCurrent && (
+                          <div className="absolute inset-0 bg-blue-600/60 backdrop-blur-xs flex items-center justify-center text-white text-xs font-bold gap-1">
+                            <Play className="w-3.5 h-3.5 fill-white animate-pulse" />
+                            <span>Ijro</span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <h4 className={`text-xs font-bold leading-snug line-clamp-2 ${isCurrent ? 'text-blue-600 dark:text-blue-400' : 'text-slate-900 dark:text-white group-hover:text-blue-600'}`}>
+                          {item.orderIndex}-qism. {m.title}
+                        </h4>
+                        <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-400">
+                          {m.level && <span className="text-amber-500 font-bold">{m.level}</span>}
+                          <span>•</span>
+                          <span>{m.viewsCount || 0} ko'rildi</span>
+                        </div>
+                      </div>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Subtitles Tab Content */}
+          {rightColumnTab === 'subtitles' && (
+            <>
+              {/* Main Focus Card ("Jonli Tahlil - Subtitrlar") */}
+              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 shadow-xs space-y-4">
+                
+                {/* Header: Counter, Replay, Prev/Next */}
+                <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
               <div className="flex items-center gap-2">
                 <span className="px-2.5 py-1 rounded-full bg-blue-50 dark:bg-blue-900/40 text-blue-600 dark:text-blue-300 text-xs font-black">
                   {currentSub ? `${selectedSubtitleIndex + 1} / ${subtitles.length}` : 'Subtitr'}
@@ -896,6 +1155,8 @@ export function PlayerContent() {
               })}
             </div>
           </div>
+        </>
+      )}
 
         </div>
 
