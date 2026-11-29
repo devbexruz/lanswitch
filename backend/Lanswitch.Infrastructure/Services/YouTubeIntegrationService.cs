@@ -33,6 +33,7 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
     {
         _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
         _httpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        _httpClient.DefaultRequestHeaders.Add("Cookie", "SOCS=CAESEwgDEgk2OTg5MjY5MjEaAmVuIAEaBgiA_LyaBg; CONSENT=YES+cb.20210720-07-p0.en+FX+410");
     }
 
     public YouTubeIntegrationService(
@@ -161,13 +162,20 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "Error fetching YouTube watch page for {YtId}. Using oEmbed fallback.", ytId);
+        }
+
+        // 3.5. Ensure official title and channel name from oEmbed if watch page had generic fallback
+        if (details.Title.StartsWith("YouTube Video (") || details.ChannelName == "YouTube")
+        {
             try
             {
                 var oembedUrl = $"https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v={ytId}&format=json";
                 var json = await _httpClient.GetStringAsync(oembedUrl);
                 using var doc = JsonDocument.Parse(json);
-                if (doc.RootElement.TryGetProperty("title", out var t)) details.Title = t.GetString() ?? details.Title;
-                if (doc.RootElement.TryGetProperty("author_name", out var a)) details.ChannelName = a.GetString() ?? details.ChannelName;
+                if (doc.RootElement.TryGetProperty("title", out var t) && !string.IsNullOrWhiteSpace(t.GetString()))
+                    details.Title = t.GetString()!.Trim();
+                if (doc.RootElement.TryGetProperty("author_name", out var a) && !string.IsNullOrWhiteSpace(a.GetString()))
+                    details.ChannelName = a.GetString()!.Trim();
             }
             catch {}
         }
@@ -377,6 +385,50 @@ public class YouTubeIntegrationService : IYouTubeIntegrationService
                     }
                 }
                 catch {}
+            }
+
+            // Enrich existing media if title/description was generic or duration was 0
+            if (existing.Title.StartsWith("YouTube Video (") ||
+                string.IsNullOrWhiteSpace(existing.Description) ||
+                existing.Description.StartsWith("Enjoy the videos") ||
+                existing.DurationSeconds == 0)
+            {
+                try
+                {
+                    var refreshed = await FetchVideoDetailsAsync(ytId);
+                    if (!refreshed.Title.StartsWith("YouTube Video ("))
+                    {
+                        existing.Title = refreshed.Title;
+                    }
+                    if (!string.IsNullOrWhiteSpace(refreshed.Description) && !refreshed.Description.StartsWith("Enjoy the videos"))
+                    {
+                        existing.Description = refreshed.Description;
+                    }
+                    if (refreshed.DurationSeconds > 0)
+                    {
+                        existing.DurationSeconds = refreshed.DurationSeconds;
+                        existing.DurationalMinutes = (int)Math.Max(1, Math.Round(refreshed.DurationSeconds / 60.0));
+                    }
+                    if ((existing.YouTubeChannelName == "YouTube" || string.IsNullOrWhiteSpace(existing.YouTubeChannelName)) && refreshed.ChannelName != "YouTube")
+                    {
+                        existing.YouTubeChannelName = refreshed.ChannelName;
+                    }
+                    await _db.SaveChangesAsync();
+
+                    var allTags = refreshed.Keywords.Concat(refreshed.Hashtags)
+                        .Select(t => t.Trim().TrimStart('#'))
+                        .Where(t => t.Length >= 2 && t.Length <= 50)
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .Take(15).ToList();
+                    if (allTags.Count > 0 && (existing.MediaTags == null || existing.MediaTags.Count == 0))
+                    {
+                        await _popularityService.AttachTagsToMediaAsync(existing.Id, allTags, existing.LanguageId, false);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Could not enrich existing media {MediaId} for {YtId}", existing.Id, ytId);
+                }
             }
 
             // If playlist is provided, link it if not already in playlist
