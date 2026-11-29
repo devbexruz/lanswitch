@@ -163,7 +163,7 @@ function SearchContent() {
               >
                 {/* Thumbnail */}
                 <Link
-                  href={`/player?id=${m.id}`}
+                  href={`/video/${m.token || m.id}`}
                   className="relative w-full md:w-64 aspect-video rounded-2xl overflow-hidden bg-slate-950 shrink-0 group"
                 >
                   <img src={thumb} alt={m.title} className="w-full h-full object-cover group-hover:scale-105 transition duration-500" />
@@ -195,7 +195,7 @@ function SearchContent() {
                       </span>
                     </div>
 
-                    <Link href={`/player?id=${m.id}`}>
+                    <Link href={`/video/${m.token || m.id}`}>
                       <h3 className="font-bold text-base sm:text-lg text-slate-900 dark:text-white hover:text-blue-600 transition line-clamp-2">
                         {m.title}
                       </h3>
@@ -227,7 +227,7 @@ function SearchContent() {
                         {r.sceneMatches.slice(0, 3).map((scene) => (
                           <Link
                             key={scene.subtitleId}
-                            href={`/player?id=${m.id}&t=${scene.timestampSeconds}`}
+                            href={`/video/${m.token || m.id}?t=${scene.timestampSeconds}`}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-slate-800/80 hover:bg-blue-50 dark:hover:bg-blue-950/40 hover:text-blue-600 transition text-xs border border-slate-200 dark:border-slate-700"
                             title="Shu joyga o'tish"
                           >

@@ -238,7 +238,7 @@ public class CommentController : ControllerBase
             return;
 
         string frontendHost = _configuration.GetValue<string>("Frontend:Host", "lanswitch.developerlogic.uz");
-        var playerUrl = $"https://{frontendHost}/player/{mediaId}?telegram_id={targetUser.TelegramId}";
+        var playerUrl = $"https://{frontendHost}/video/{mediaId}?telegram_id={targetUser.TelegramId}";
 
         string safeSender = System.Net.WebUtility.HtmlEncode(senderName);
         string safeMedia = System.Net.WebUtility.HtmlEncode(mediaTitle);

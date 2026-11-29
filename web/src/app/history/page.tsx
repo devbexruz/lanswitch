@@ -89,7 +89,7 @@ export default function HistoryPage() {
                 key={v.id}
                 className="group flex items-center gap-4 p-3 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/40 hover:shadow-md transition"
               >
-                <Link href={`/player?id=${v.id}`} className="relative w-36 sm:w-44 aspect-video rounded-xl overflow-hidden shrink-0 bg-slate-950">
+                <Link href={`/video/${v.token || v.id}`} className="relative w-36 sm:w-44 aspect-video rounded-xl overflow-hidden shrink-0 bg-slate-950">
                   <img src={thumb} alt={v.title} className="w-full h-full object-cover" />
                   <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
                     <Play className="w-6 h-6 fill-current" />
@@ -97,7 +97,7 @@ export default function HistoryPage() {
                 </Link>
 
                 <div className="flex-1 min-w-0">
-                  <Link href={`/player?id=${v.id}`}>
+                  <Link href={`/video/${v.token || v.id}`}>
                     <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-white truncate group-hover:text-blue-600 transition">
                       {v.title}
                     </h3>
@@ -123,7 +123,7 @@ export default function HistoryPage() {
                 </div>
 
                 <Link
-                  href={`/player?id=${v.id}`}
+                  href={`/video/${v.token || v.id}`}
                   className="px-4 py-2 rounded-full font-bold text-xs bg-blue-50 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400 hover:bg-blue-600 hover:text-white transition shrink-0 hidden sm:inline-block"
                 >
                   Davom ettirish

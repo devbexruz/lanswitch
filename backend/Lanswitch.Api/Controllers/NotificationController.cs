@@ -370,7 +370,7 @@ public class NotificationController : ControllerBase
         if (mediaId.HasValue && mediaId.Value > 0)
         {
             string host = "lanswitch.developerlogic.uz";
-            string playerUrl = $"https://{host}/player/{mediaId.Value}";
+            string playerUrl = $"https://{host}/video/{mediaId.Value}";
             string buttonText = isSubscribed ? "🎬 Ko'rish" : "🎁 Bepul ko'rish";
 
             rows.Add(new List<InlineKeyboardButton>

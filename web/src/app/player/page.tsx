@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, useMemo, useCallback, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import { api, MediaItem, SubtitleItem, MediaChatMessage } from '../../utils/api';
 import { formatSecondsToMMSS } from '../../utils/timeUtils';
@@ -10,6 +10,7 @@ import { useAuth } from '../../context/AuthContext';
 import WordPopup from '../../components/WordPopup';
 import AddToPlaylistModal from '../../components/AddToPlaylistModal';
 import YouTubeIcon from '../../components/YouTubeIcon';
+import ErrorScreen from '../../components/ErrorScreen';
 import { 
   Play, 
   Pause, 
@@ -40,10 +41,21 @@ import {
 
 const PLAYBACK_SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
-function PlayerContent() {
+export function PlayerContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
-  const mediaId = searchParams.get('id') || searchParams.get('v') || '1';
+
+  // Extract identifier (token or id) from pathname (/video/<token>) or searchParams
+  const mediaId = useMemo(() => {
+    if (pathname) {
+      const parts = pathname.split('/').filter(Boolean);
+      if ((parts[0] === 'video' || parts[0] === 'player') && parts[1] && parts[1] !== '_') {
+        return parts[1];
+      }
+    }
+    return searchParams.get('token') || searchParams.get('id') || searchParams.get('v') || '1';
+  }, [pathname, searchParams]);
 
   const { user, requireAuth } = useAuth();
   const [media, setMedia] = useState<MediaItem | null>(null);
@@ -446,11 +458,24 @@ function PlayerContent() {
   // Share link
   const handleShare = () => {
     if (typeof window !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(window.location.href);
+      const shareUrl = media?.token ? `${window.location.origin}/video/${media.token}` : window.location.href;
+      navigator.clipboard.writeText(shareUrl);
       setIsCopiedShare(true);
       setTimeout(() => setIsCopiedShare(false), 2000);
     }
   };
+
+  if (!isLoading && !media) {
+    return (
+      <ErrorScreen
+        statusCode={404}
+        title="Video topilmadi"
+        message="Kechirasiz, siz murojaat qilgan video mavjud emas, o'chirilgan yoki video tokeni noto'g'ri kiritilgan."
+        actionText="Barcha videolarni ko'rish"
+        actionHref="/"
+      />
+    );
+  }
 
   return (
     <div className="w-full max-w-[1720px] mx-auto p-2 sm:p-4 lg:p-6 space-y-6">

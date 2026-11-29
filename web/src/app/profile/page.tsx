@@ -265,7 +265,7 @@ function ProfileContent() {
             {mediaList.map((v) => (
               <Link
                 key={v.id}
-                href={`/player?id=${v.id}`}
+                href={`/video/${v.token || v.id}`}
                 className="group flex flex-col bg-white dark:bg-slate-900 rounded-3xl overflow-hidden border border-slate-200/80 dark:border-slate-800 hover:border-blue-500/40 hover:shadow-xl transition"
               >
                 <div className="relative aspect-video w-full bg-slate-950 overflow-hidden">

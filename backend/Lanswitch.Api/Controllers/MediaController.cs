@@ -78,6 +78,7 @@ public class MediaController : ControllerBase
             .Select(m => new
             {
                 m.Id,
+                m.Token,
                 m.Title,
                 m.Description,
                 m.SourceType,
@@ -409,27 +410,36 @@ public class MediaController : ControllerBase
         return Ok(media);
     }
 
-    [HttpGet("{id}")]
-    public async Task<IActionResult> GetById(long id, [FromServices] AppDbContext context)
+    [HttpGet("{identifier}")]
+    public async Task<IActionResult> GetById(string identifier, [FromServices] AppDbContext context)
     {
-        var media = await context.Medias
+        var query = context.Medias
             .AsNoTracking()
             .Include(m => m.Categories)
             .Include(m => m.CreatorUser)
             .Include(m => m.MediaTags)
                 .ThenInclude(mt => mt.Tag)
             .Include(m => m.PlaylistItems)
-                .ThenInclude(pi => pi.Playlist)
-            .FirstOrDefaultAsync(m => m.Id == id);
+                .ThenInclude(pi => pi.Playlist);
+
+        Media? media;
+        if (long.TryParse(identifier, out var id))
+        {
+            media = await query.FirstOrDefaultAsync(m => m.Id == id || m.Token == identifier);
+        }
+        else
+        {
+            media = await query.FirstOrDefaultAsync(m => m.Token == identifier);
+        }
 
         if (media == null) return NotFound();
 
         var currentUserId = GetCurrentUserId() ?? 0;
 
-        var likesCount = await context.MediaLikes.CountAsync(ml => ml.MediaId == id && !ml.IsDislike);
-        var dislikesCount = await context.MediaLikes.CountAsync(ml => ml.MediaId == id && ml.IsDislike);
+        var likesCount = await context.MediaLikes.CountAsync(ml => ml.MediaId == media.Id && !ml.IsDislike);
+        var dislikesCount = await context.MediaLikes.CountAsync(ml => ml.MediaId == media.Id && ml.IsDislike);
         var userLike = currentUserId > 0
-            ? await context.MediaLikes.FirstOrDefaultAsync(ml => ml.MediaId == id && ml.UserId == currentUserId)
+            ? await context.MediaLikes.FirstOrDefaultAsync(ml => ml.MediaId == media.Id && ml.UserId == currentUserId)
             : null;
 
         bool isSubscribedToCreator = false;
@@ -442,6 +452,7 @@ public class MediaController : ControllerBase
         var result = new
         {
             media.Id,
+            media.Token,
             media.Title,
             media.Description,
             media.SourceType,

@@ -56,6 +56,7 @@ public class AppDbContext : DbContext
         // Media -> CreatorUser (NULL for YouTube videos, User.Id for uploaded videos)
         modelBuilder.Entity<Media>(entity =>
         {
+            entity.HasIndex(m => m.Token).IsUnique();
             entity.HasIndex(m => m.YouTubeVideoId);
             entity.HasIndex(m => m.SourceType);
             entity.HasIndex(m => m.TrendingScore);

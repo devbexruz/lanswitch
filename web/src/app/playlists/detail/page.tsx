@@ -120,7 +120,7 @@ function PlaylistDetailContent() {
 
             {playlist.items && playlist.items.length > 0 && (
               <Link
-                href={`/player?id=${playlist.items[0].mediaId}`}
+                href={`/video/${playlist.items[0].media?.token || playlist.items[0].mediaId}`}
                 className="w-full py-3 rounded-full font-bold text-sm bg-white hover:bg-slate-100 text-slate-950 flex items-center justify-center gap-2 transition shadow-md"
               >
                 <Play className="w-4 h-4 fill-current text-blue-600" />
@@ -158,7 +158,7 @@ function PlaylistDetailContent() {
                       </span>
 
                       {/* Thumbnail */}
-                      <Link href={`/player?id=${m.id}`} className="relative w-28 sm:w-36 aspect-video rounded-xl overflow-hidden shrink-0 bg-slate-950">
+                      <Link href={`/video/${m.token || m.id}`} className="relative w-28 sm:w-36 aspect-video rounded-xl overflow-hidden shrink-0 bg-slate-950">
                         <img src={thumb} alt={m.title} className="w-full h-full object-cover" />
                         <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-white">
                           <Play className="w-5 h-5 fill-current" />
@@ -167,7 +167,7 @@ function PlaylistDetailContent() {
 
                       {/* Details */}
                       <div className="flex-1 min-w-0">
-                        <Link href={`/player?id=${m.id}`}>
+                        <Link href={`/video/${m.token || m.id}`}>
                           <h4 className="font-bold text-sm text-slate-900 dark:text-white truncate group-hover:text-blue-600 transition">
                             {m.title}
                           </h4>

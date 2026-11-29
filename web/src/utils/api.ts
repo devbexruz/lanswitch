@@ -25,6 +25,7 @@ export interface Tag {
 
 export interface MediaItem {
   id: number;
+  token?: string;
   title: string;
   description?: string;
   videoUrl?: string;
@@ -262,7 +263,14 @@ export const api = {
   },
 
   async getMedia(id: number | string): Promise<MediaItem> {
-    return await request(`/media/${id}`);
+    const m: any = await request(`/media/${id}`);
+    return {
+      ...m,
+      creatorName: m.creatorFullName || m.creatorName,
+      creatorAvatar: m.creatorAvatarUrl || m.creatorAvatar,
+      youtubeId: m.youTubeVideoId || m.youtubeId,
+      thumbnailUrl: m.thumbnailUrl || (m.youTubeVideoId ? `https://i.ytimg.com/vi/${m.youTubeVideoId}/hqdefault.jpg` : undefined)
+    };
   },
 
   async importYoutube(payload: {

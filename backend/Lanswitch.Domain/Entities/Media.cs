@@ -14,6 +14,16 @@ public class Media : BaseEntity
     /// </summary>
     public string SourceType { get; set; } = "YouTube";
 
+    /// <summary>
+    /// Unique public URL token for sharing and routing (e.g. /video/<token>)
+    /// </summary>
+    public string Token { get; set; } = GenerateToken();
+
+    public static string GenerateToken()
+    {
+        return Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+    }
+
     public long? CreatorUserId { get; set; }
     public string? YouTubeVideoId { get; set; }
     public string? YouTubeChannelName { get; set; }

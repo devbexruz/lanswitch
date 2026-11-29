@@ -237,7 +237,8 @@ public class TelegramBotAppService : ITelegramBotAppService
         }
 
         var baseUrl = GetFrontendBaseUrl();
-        var watchUrl = $"{baseUrl}/player/{existing.Id}";
+        var mediaToken = !string.IsNullOrWhiteSpace(existing.Token) ? existing.Token : existing.Id.ToString();
+        var watchUrl = $"{baseUrl}/video/{mediaToken}";
 
         var kb = new InlineKeyboardMarkup(new[]
         {
@@ -363,7 +364,8 @@ public class TelegramBotAppService : ITelegramBotAppService
             await popularityService.EnqueueMediaEmbeddingJobsAsync(media.Id, includeSubtitles: hasSubs);
 
             var baseUrl = GetFrontendBaseUrl();
-            var watchUrl = $"{baseUrl}/player/{media.Id}";
+            var mediaToken = !string.IsNullOrWhiteSpace(media.Token) ? media.Token : media.Id.ToString();
+            var watchUrl = $"{baseUrl}/video/{mediaToken}";
 
             var kb = new InlineKeyboardMarkup(new[]
             {

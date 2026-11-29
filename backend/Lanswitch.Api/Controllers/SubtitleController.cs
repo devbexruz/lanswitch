@@ -36,7 +36,7 @@ public class SubtitleController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> GetSubtitles([FromQuery] long? mediaId)
+    public async Task<IActionResult> GetSubtitles([FromQuery] string? mediaId = null, [FromQuery] string? token = null)
     {
         IQueryable<Subtitle> query = _context.Subtitles
             .AsNoTracking()
@@ -45,9 +45,25 @@ public class SubtitleController : ControllerBase
                 .ThenInclude(sw => sw.Word)
                     .ThenInclude(w => w!.Translates);
 
-        if (mediaId.HasValue)
+        var rawIdentifier = !string.IsNullOrWhiteSpace(token) ? token : mediaId;
+        if (!string.IsNullOrWhiteSpace(rawIdentifier))
         {
-            query = query.Where(s => s.MediaId == mediaId.Value);
+            if (long.TryParse(rawIdentifier, out var numericId))
+            {
+                query = query.Where(s => s.MediaId == numericId);
+            }
+            else
+            {
+                var targetMedia = await _context.Medias.AsNoTracking().FirstOrDefaultAsync(m => m.Token == rawIdentifier);
+                if (targetMedia != null)
+                {
+                    query = query.Where(s => s.MediaId == targetMedia.Id);
+                }
+                else
+                {
+                    return Ok(Array.Empty<object>());
+                }
+            }
         }
 
         var result = await query.OrderBy(s => s.Index).ToListAsync();

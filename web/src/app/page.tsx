@@ -157,7 +157,7 @@ export default function HomePage() {
                 >
                   {/* Thumbnail Card */}
                   <div className="relative aspect-video w-full rounded-2xl overflow-hidden bg-slate-900 shadow-xs">
-                    <Link href={`/player?id=${v.id}`} className="block w-full h-full">
+                    <Link href={`/video/${v.token || v.id}`} className="block w-full h-full">
                       <img 
                         src={thumbUrl} 
                         alt={v.title}
@@ -234,7 +234,7 @@ export default function HomePage() {
 
                     {/* Text Details */}
                     <div className="flex-1 min-w-0">
-                      <Link href={`/player?id=${v.id}`}>
+                      <Link href={`/video/${v.token || v.id}`}>
                         <h4 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-white line-clamp-2 leading-snug group-hover:text-blue-600 dark:group-hover:text-blue-400 transition">
                           {v.title}
                         </h4>
